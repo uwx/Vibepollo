@@ -14,6 +14,7 @@
 // local includes
 #include "crypto.h"
 #include "input_session_config.h"
+#include "input_sink.h"
 #include "platform/common.h"
 #include "thread_safe.h"
 
@@ -40,7 +41,11 @@ namespace input {
 
   bool probe_gamepads();
 
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads = false);
+  /**
+   * @param sink Where this stream's keyboard and mouse go. Null means the host's own devices.
+   * Touch and pen packets are ignored when a sink is given.
+   */
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads = false, std::shared_ptr<sink_t> sink = {});
 
   /**
    * @brief Whether any gamepad slot of this input context is currently allocated.

@@ -12,3 +12,10 @@ RTX HDR / TrueHDR feature:
 NVIDIA, NVIDIA RTX, GeForce RTX, and related marks are trademarks and/or registered
 trademarks of NVIDIA Corporation in the United States and other countries. The NVIDIA
 RTX Video SDK is governed by NVIDIA's SDK license terms.
+
+FastRDP
+
+VibepolloRdsProvider.dll, used by Windows Session, follows the connection sequence and
+the terminpt.sys input technique of FastRDP (https://github.com/othelot/FastRDP).
+Copyright (c) 2026 FastRDP contributors, MIT License. The full license text is in
+src/rds_provider/THIRD_PARTY_NOTICES.md of libvirtualdisplay.

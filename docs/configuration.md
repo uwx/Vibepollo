@@ -1696,6 +1696,33 @@ resumable to that paired client, allowing Moonlight to show its native close-app
 warning on the next attempt. The confirmation window is 60 seconds. Disable
 this option to replace the running app immediately. The default is `true`.
 
+### windows_session_enabled
+
+Windows only. Show a **Windows Session** tile that connects a paired client to
+its own Windows session instead of the desktop on the host's screen. The client
+sees the Windows logon screen and signs in there; Vibepollo never stores the
+password. Signing in as the user who is signed in at the host moves that user's
+open apps to the client and locks the host's screen. The default is `false`.
+
+Requirements:
+
+- Windows 11 (Pro, Enterprise or Education) or Windows Server 2025, with
+  **Remote Desktop** turned on in Windows Settings.
+- Vibepollo running as a service, with its virtual display driver installed.
+- A hardware encoder.
+
+Turning this on or off restarts Remote Desktop Services, which waits until no
+remote user is connected. Ordinary Remote Desktop connections keep working.
+
+When the stream ends, the session stays connected for 60 seconds so that the
+client can return without signing in again. After that Windows keeps it locked,
+like any disconnected Remote Desktop session. Windows decides how many sessions
+may be active at once: client editions allow one, including the host's own.
+
+A Windows Session is SDR with a single display, keyboard and mouse. Touch and
+pen are sent as mouse input. Audio and gamepads belong to the whole host, so
+clients that stream at the same time share them.
+
 ### dd_configuration_option
 
 <table>

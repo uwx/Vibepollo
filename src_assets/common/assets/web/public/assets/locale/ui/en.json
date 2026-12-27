@@ -1708,6 +1708,10 @@
           "description": "Reject the first request to replace a running app, then advertise it as resumable for 60 seconds so Moonlight can show its close-app warning. Remote Input and Remote Monitor still attach without that warning. Turn this off to replace apps immediately.",
           "label": "Confirm before replacing a running app"
         },
+        "windows_session_enabled": {
+          "description": "Let paired clients sign in to their own Windows session. Turning this on or off restarts Remote Desktop Services.",
+          "label": "Windows Session"
+        },
         "capture": {
           "description": "Automatic uses KMS for managed virtual screens on Linux for maximum compatibility and low latency. Explicit capture choices are honored for physical and virtual screens; other methods are not recommended for virtual screens.",
           "label": "Capture method"

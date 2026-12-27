@@ -225,6 +225,13 @@ namespace platf::dxgi {
       bool preserve_capture_for_input_geometry = false
     );
 
+    /**
+     * @brief Prepare an SDR capture device for a display that DXGI cannot enumerate.
+     * @details The display belongs to another Windows session, so there is no output
+     *          to monitor: `output` and `output_monitor` stay null.
+     */
+    int init_for_adapter(const ::video::config_t &config, const LUID &adapter_luid, int display_width, int display_height, int refresh_millihz);
+
     capture_e capture(const push_captured_image_cb_t &push_captured_image_cb, const pull_free_image_cb_t &pull_free_image_cb, bool *cursor) override;
     void prepare_for_reinit() override;
     std::optional<input_geometry_snapshot_t> input_geometry_snapshot() const override;
@@ -327,6 +334,12 @@ namespace platf::dxgi {
     virtual capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) = 0;
     virtual capture_e release_snapshot() = 0;
     virtual int complete_img(img_t *img, bool dummy) = 0;
+
+  private:
+    static void init_process_once();
+    void init_frame_rate(const ::video::config_t &config);
+    int init_device();
+    int init_output_state(bool preserve_capture_for_input_geometry);
   };
 
   /**

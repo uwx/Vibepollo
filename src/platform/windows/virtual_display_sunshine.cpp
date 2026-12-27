@@ -5644,6 +5644,7 @@ namespace VDISPLAY_SUNSHINE {
     if (!target.ok()) return std::nullopt;
 
     VDISPLAY::FramePushTarget result {};
+    result.driver_process_id = target.value.driver_process_id;
     result.lease_id = target.value.lease_id;
     result.display_id = target.value.display_id;
     result.display_generation = target.value.display_generation;

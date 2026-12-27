@@ -529,7 +529,7 @@ if ($Build -and -not $prebuiltPackageRoot) {
     $cmake = Resolve-Tool -Name 'cmake.exe'
     $ninja = Resolve-Tool -Name 'ninja.exe'
     Write-Host "[SunshineVirtualDisplay] Building local driver package version $resolvedPackageVersion (DriverVer $resolvedDriverDate,$resolvedDriverVersion)."
-    $buildCommand = "`"$vsDevCmd`" -arch=x64 -host_arch=x64 && `"$cmake`" -S `"$libRoot`" -B `"$BuildDir`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DBUILD_TESTS=OFF -DBUILD_SUNSHINE_VIRTUAL_DISPLAY_DRIVER=ON -DBUILD_VIRTUALDISPLAY_PROBE=ON -DBUILD_VIRTUALDISPLAY_VULKAN_LAYER=ON -DCMAKE_BUILD_TYPE=Release -DLIBVIRTUALDISPLAY_PACKAGE_VERSION=`"$resolvedPackageVersion`" -DLIBVIRTUALDISPLAY_DRIVER_VERSION=`"$resolvedDriverVersion`" -DLIBVIRTUALDISPLAY_DRIVER_DATE=`"$resolvedDriverDate`" && `"$cmake`" --build `"$BuildDir`" --target SunshineVirtualDisplayDriverPackageFiles virtualdisplay_probe vk_layer_sunshine_hdr -j 10"
+    $buildCommand = "`"$vsDevCmd`" -arch=x64 -host_arch=x64 && `"$cmake`" -S `"$libRoot`" -B `"$BuildDir`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DBUILD_TESTS=OFF -DBUILD_SUNSHINE_VIRTUAL_DISPLAY_DRIVER=ON -DBUILD_VIRTUALDISPLAY_PROBE=ON -DBUILD_VIRTUALDISPLAY_VULKAN_LAYER=ON -DCMAKE_BUILD_TYPE=Release -DLIBVIRTUALDISPLAY_PACKAGE_VERSION=`"$resolvedPackageVersion`" -DLIBVIRTUALDISPLAY_DRIVER_VERSION=`"$resolvedDriverVersion`" -DLIBVIRTUALDISPLAY_DRIVER_DATE=`"$resolvedDriverDate`" && `"$cmake`" --build `"$BuildDir`" --target SunshineVirtualDisplayDriverPackageFiles virtualdisplay_probe vk_layer_sunshine_hdr VibepolloRdsProvider -j 10"
     Invoke-Cmd -Command $buildCommand
 }
 
@@ -539,6 +539,7 @@ $driverBuildInf = Join-Path $driverBuildDir 'SunshineVirtualDisplayDriver.inf'
 $probeBuildExe = Join-Path $BuildDir 'src\driver\virtualdisplay_probe.exe'
 $vulkanLayerBuildDll = Join-Path $BuildDir 'src\driver\VkLayer_sunshine_hdr.dll'
 $vulkanLayerBuildJson = Join-Path $BuildDir 'src\driver\VkLayer_sunshine_hdr.json'
+$rdsProviderBuildDll = Join-Path $BuildDir 'src\driver\rds_provider\VibepolloRdsProvider.dll'
 if (-not $VulkanLayerX86BuildDir) {
     $VulkanLayerX86BuildDir = "$BuildDir-vulkan-x86"
 }
@@ -569,6 +570,8 @@ $packageVulkanLayerDll = Join-Path $packageVulkanLayerDir 'VkLayer_sunshine_hdr.
 $packageVulkanLayerJson = Join-Path $packageVulkanLayerDir 'VkLayer_sunshine_hdr.json'
 $packageVulkanLayerX86Dll = Join-Path $packageVulkanLayerDir 'VkLayer_sunshine_hdr_x86.dll'
 $packageVulkanLayerX86Json = Join-Path $packageVulkanLayerDir 'VkLayer_sunshine_hdr_x86.json'
+$packageRdsProviderDir = Join-Path $packageRoot 'rds'
+$packageRdsProviderDll = Join-Path $packageRdsProviderDir 'VibepolloRdsProvider.dll'
 $expectedPackageDll = ''
 $expectedPackageInf = ''
 $expectedPackageCat = ''
@@ -576,6 +579,7 @@ $expectedPackageCer = ''
 $expectedPackageProbe = ''
 $expectedPackageVulkanLayerDll = ''
 $expectedPackageVulkanLayerJson = ''
+$expectedPackageRdsProviderDll = ''
 
 if ($prebuiltPackageRoot) {
     $expectedPackageDll = Join-Path $prebuiltPackageRoot 'driver\SunshineVirtualDisplayDriver.dll'
@@ -585,10 +589,11 @@ if ($prebuiltPackageRoot) {
     $expectedPackageProbe = Join-Path $prebuiltPackageRoot 'tools\virtualdisplay_probe.exe'
     $expectedPackageVulkanLayerDll = Join-Path $prebuiltPackageRoot 'vulkan-layer\VkLayer_sunshine_hdr.dll'
     $expectedPackageVulkanLayerJson = Join-Path $prebuiltPackageRoot 'vulkan-layer\VkLayer_sunshine_hdr.json'
+    $expectedPackageRdsProviderDll = Join-Path $prebuiltPackageRoot 'provider\VibepolloRdsProvider.dll'
 }
 
 if ($Build) {
-    New-Item -ItemType Directory -Path $packageVulkanLayerDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $packageVulkanLayerDir, $packageRdsProviderDir -Force | Out-Null
     if ($prebuiltPackageRoot) {
         Write-Host "[SunshineVirtualDisplay] Refreshing staged driver assets from prebuilt package: $prebuiltPackageRoot"
         Assert-File -Path $expectedPackageDll
@@ -597,6 +602,7 @@ if ($Build) {
         Assert-File -Path $expectedPackageProbe
         Assert-File -Path $expectedPackageVulkanLayerDll
         Assert-File -Path $expectedPackageVulkanLayerJson
+        Assert-File -Path $expectedPackageRdsProviderDll
         Copy-Item -Force -LiteralPath $expectedPackageDll -Destination $packageDll
         Copy-Item -Force -LiteralPath $expectedPackageInf -Destination $packageInf
         Copy-Item -Force -LiteralPath $expectedPackageCat -Destination $packageCat
@@ -609,22 +615,26 @@ if ($Build) {
         Copy-Item -Force -LiteralPath $expectedPackageProbe -Destination $packageProbe
         Copy-Item -Force -LiteralPath $expectedPackageVulkanLayerDll -Destination $packageVulkanLayerDll
         Copy-Item -Force -LiteralPath $expectedPackageVulkanLayerJson -Destination $packageVulkanLayerJson
+        Copy-Item -Force -LiteralPath $expectedPackageRdsProviderDll -Destination $packageRdsProviderDll
     } else {
         Assert-File -Path $driverBuildDll
         Assert-File -Path $driverBuildInf
         Assert-File -Path $probeBuildExe
         Assert-File -Path $vulkanLayerBuildDll
         Assert-File -Path $vulkanLayerBuildJson
+        Assert-File -Path $rdsProviderBuildDll
         Copy-Item -Force -LiteralPath $driverBuildDll -Destination $packageDll
         Copy-Item -Force -LiteralPath $driverBuildInf -Destination $packageInf
         Copy-Item -Force -LiteralPath $probeBuildExe -Destination $packageProbe
         Copy-Item -Force -LiteralPath $vulkanLayerBuildDll -Destination $packageVulkanLayerDll
         Copy-Item -Force -LiteralPath $vulkanLayerBuildJson -Destination $packageVulkanLayerJson
+        Copy-Item -Force -LiteralPath $rdsProviderBuildDll -Destination $packageRdsProviderDll
         $expectedPackageDll = $driverBuildDll
         $expectedPackageInf = $driverBuildInf
         $expectedPackageProbe = $probeBuildExe
         $expectedPackageVulkanLayerDll = $vulkanLayerBuildDll
         $expectedPackageVulkanLayerJson = $vulkanLayerBuildJson
+        $expectedPackageRdsProviderDll = $rdsProviderBuildDll
 
         $inf2Cat = Resolve-Tool -Name 'Inf2Cat.exe'
         & $inf2Cat /driver:$packageRoot /os:10_X64,10_RS5_X64,10_GE_X64,Server10_X64
@@ -689,7 +699,8 @@ foreach ($artifact in @(
     $packageVulkanLayerDll,
     $packageVulkanLayerJson,
     $packageVulkanLayerX86Dll,
-    $packageVulkanLayerX86Json
+    $packageVulkanLayerX86Json,
+    $packageRdsProviderDll
 )) {
     Assert-File -Path $artifact
 }
@@ -743,6 +754,9 @@ if ($expectedPackageVulkanLayerDll) {
 }
 if ($expectedPackageVulkanLayerJson) {
     Assert-SameFile -Expected $expectedPackageVulkanLayerJson -Actual $packageVulkanLayerJson
+}
+if ($expectedPackageRdsProviderDll) {
+    Assert-SameFile -Expected $expectedPackageRdsProviderDll -Actual $packageRdsProviderDll
 }
 
 $validateArgs = @('-NoLogo', '-NonInteractive', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $packageInstaller, '-ValidateOnly')

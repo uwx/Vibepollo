@@ -5,6 +5,7 @@ import test from 'node:test';
 import { getConfigSelectOptions } from '../configs/configSelectOptions.ts';
 import { getConfigSelectOptions as getLegacyConfigSelectOptions } from '../../web-legacy/configs/configSelectOptions.ts';
 import {
+  clientOverrideableKeys,
   matchesPlatform,
   settingsFields,
   optionsForPlatform,
@@ -199,6 +200,15 @@ test('Linux keeps common virtual-display policy and hides Windows display intern
     const field = fields.find((candidate) => candidate.key === key);
     assert.deepEqual(field?.platform, ['windows', 'linux'], `${key} must support Linux cleanup`);
   }
+});
+
+test('Windows Session is a host-wide Windows setting that starts off', () => {
+  const field = settingsFields.get('windows_session_enabled')!;
+  assert.equal(matchesPlatform(field, 'windows'), true);
+  assert.equal(matchesPlatform(field, 'linux'), false);
+  assert.equal(matchesPlatform(field, 'macos'), false);
+  assert.equal(settingsDefaults.windows_session_enabled, false);
+  assert.equal(clientOverrideableKeys.has('windows_session_enabled'), false);
 });
 
 test('Linux exposes Remote Monitor behavior controls', () => {

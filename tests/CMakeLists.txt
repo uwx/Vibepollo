@@ -120,6 +120,7 @@ foreach(_contract_list IN ITEMS
         SUNSHINE_VDD_DRIVER_REQUIRED_FILES
         SUNSHINE_VDD_DRIVER_OPTIONAL_FILES
         SUNSHINE_VDD_VULKAN_LAYER_FILES
+        SUNSHINE_VDD_RDS_PROVIDER_FILES
         SUNSHINE_VDD_TRUEHDR_FILES
         SUNSHINE_VDD_CONFLICT_PRODUCT_NAMES
         SUNSHINE_VDD_MSI_INSTALL_OPERATIONS
@@ -722,6 +723,16 @@ endif()
 sunshine_register_component(NAME test_component_remote_session TEST_SOURCE unit/test_remote_session.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/remote_session.cpp"
     LINK_LIBRARIES nlohmann_json::nlohmann_json)
+if(WIN32)
+    sunshine_register_component(NAME test_component_rds_key_records TEST_SOURCE unit/platform/windows/test_rds_key_records.cpp
+        PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/platform/windows/rds/key_records.cpp"
+        LINK_LIBRARIES libvirtualdisplay::driver)
+    sunshine_add_test_target(NAME test_component_rds_protocol CATEGORY component
+        TEST_SOURCES "${CMAKE_CURRENT_LIST_DIR}/tests_main.cpp"
+            "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/tests/unit/driver/test_rds_provider_protocol.cpp"
+        LINK_LIBRARIES GTest::gtest libvirtualdisplay::driver
+        DEPENDENCIES)
+endif()
 sunshine_register_component(NAME test_component_rtsp_pending_policy TEST_SOURCE unit/test_rtsp_pending_policy.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/rtsp_pending_policy.cpp")
 sunshine_register_component(NAME test_component_pyrowave_udp_probe TEST_SOURCE unit/test_pyrowave_udp_probe.cpp

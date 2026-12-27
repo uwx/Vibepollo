@@ -61,6 +61,7 @@ namespace remote_session {
       control_identity_t {control_e::monitor, monitor_id, secondary_monitor_id, 2147483605, "9a1c5a25-58fe-40e0-b9aa-7d3f00000005"},
       control_identity_t {control_e::input, input_id, secondary_input_id, 2147483606, "9a1c5a25-58fe-40e0-b9aa-7d3f00000006"},
       control_identity_t {control_e::running_game, running_game_id, 0, 0, "9a1c5a25-58fe-40e0-b9aa-7d3f00000007"},
+      control_identity_t {control_e::windows_session, windows_session_id, secondary_windows_session_id, 0, "9a1c5a25-58fe-40e0-b9aa-7d3f00000008"},
     };
 
     bool configured_identity(const std::int32_t id, const std::vector<app_t> &configured) {
@@ -77,6 +78,7 @@ namespace remote_session {
       auto app = synthetic(control);
       switch (control) {
         case control_e::monitor: app.id = secondary_monitor_id; app.title = ranked_title("    ", app.title); break;
+        case control_e::windows_session: app.id = secondary_windows_session_id; app.title = ranked_title("    ", app.title); break;
         case control_e::input: app.id = secondary_input_id; app.title = ranked_title("   ", app.title); break;
         case control_e::resume: app.id = secondary_resume_id; app.title = ranked_title("  ", app.title); break;
         case control_e::terminate: app.id = secondary_terminate_id; app.title = ranked_title(" ", app.title); break;
@@ -90,7 +92,7 @@ namespace remote_session {
   bool reserved_name(const std::string_view name) {
     const auto first_visible = name.find_first_not_of(" \t\r\n");
     const auto visible_name = first_visible == std::string_view::npos ? std::string_view {} : name.substr(first_visible);
-    return equal_folded(visible_name, "Remote Input") || equal_folded(visible_name, "Remote Monitor") || equal_folded(visible_name, "Virtual Display") || equal_folded(visible_name, "Terminate");
+    return equal_folded(visible_name, "Remote Input") || equal_folded(visible_name, "Remote Monitor") || equal_folded(visible_name, "Virtual Display") || equal_folded(visible_name, "Terminate") || equal_folded(visible_name, "Windows Session");
   }
 
   control_e identify(const std::int32_t id, const std::string_view uuid) {
@@ -144,7 +146,7 @@ namespace remote_session {
 
   std::string synthetic_uuid(const control_e control) {
     const auto suffix = static_cast<unsigned>(control);
-    return suffix >= 1 && suffix <= 7 ? "9a1c5a25-58fe-40e0-b9aa-7d3f0000000" + std::to_string(suffix) : std::string {};
+    return suffix >= 1 && suffix <= 8 ? "9a1c5a25-58fe-40e0-b9aa-7d3f0000000" + std::to_string(suffix) : std::string {};
   }
 
   app_t synthetic(const control_e control) {
@@ -155,6 +157,7 @@ namespace remote_session {
       case control_e::terminate: return {terminate_id, synthetic_uuid(control), "Terminate", true};
       case control_e::monitor: return {monitor_id, synthetic_uuid(control), "Remote Monitor", true};
       case control_e::input: return {input_id, synthetic_uuid(control), "Remote Input", true};
+      case control_e::windows_session: return {windows_session_id, synthetic_uuid(control), "Windows Session", true};
       default: return {};
     }
   }
@@ -264,6 +267,7 @@ namespace remote_session {
       case control_e::terminate: return "terminate.png";
       case control_e::monitor: return "remote-monitor.png";
       case control_e::input: return "remote-input.png";
+      case control_e::windows_session: return "windows-session.png";
       default: return std::nullopt;
     }
   }
@@ -297,6 +301,11 @@ namespace remote_session {
       return app.catalogue_visible && control != control_e::input && control != control_e::monitor &&
              (app.monitor_profile || !reserved_name(app.title));
     });
+    const auto add_launch_tiles = [&] {
+      result.catalogue.push_back(synthetic(control_e::input));
+      result.catalogue.push_back(synthetic(control_e::monitor));
+      if (caller.windows_session_enabled) result.catalogue.push_back(synthetic(control_e::windows_session));
+    };
     if (owner.role == role_e::monitor) {
       result.catalogue = {synthetic(control_e::resume), synthetic(control_e::disconnect_monitor)};
       return result;
@@ -306,16 +315,14 @@ namespace remote_session {
     // so leaving a stream does not remove its reconnect entry.
     if (!game.running && !remote_sessions_active && owner.role == role_e::none) {
       result.catalogue = std::move(visible_configured);
-      result.catalogue.push_back(synthetic(control_e::input));
-      result.catalogue.push_back(synthetic(control_e::monitor));
+      add_launch_tiles();
       return result;
     }
     if (owns_game(caller, game)) {
       result.free = false;
       result.current_game = game.app.id;
       result.catalogue = visible_configured;
-      result.catalogue.push_back(synthetic(control_e::input));
-      result.catalogue.push_back(synthetic(control_e::monitor));
+      add_launch_tiles();
       return result;
     }
     if (game.running) {
@@ -331,11 +338,11 @@ namespace remote_session {
       result.catalogue.insert(result.catalogue.end(), visible_configured.begin(), visible_configured.end());
       result.catalogue.push_back(prioritized_secondary_control(control_e::input));
       result.catalogue.push_back(prioritized_secondary_control(control_e::monitor));
+      if (caller.windows_session_enabled) result.catalogue.push_back(prioritized_secondary_control(control_e::windows_session));
       return result;
     }
     result.catalogue = visible_configured;
-    result.catalogue.push_back(synthetic(control_e::input));
-    result.catalogue.push_back(synthetic(control_e::monitor));
+    add_launch_tiles();
     return result;
   }
 
@@ -366,6 +373,13 @@ namespace remote_session {
         result.allowed = caller.may_launch && (owner.role == role_e::none || owner.role == role_e::monitor);
         result.resume = result.allowed && owner.role == role_e::monitor;
         if (result.resume) result.resume_role = role_e::monitor;
+        break;
+      case control_e::windows_session:
+        result.permission = permission_e::launch;
+        // Launching the tile again is how a client returns to its session.
+        result.allowed = caller.may_launch && (owner.role == role_e::none || owner.role == role_e::windows_session);
+        result.resume = result.allowed && owner.role == role_e::windows_session;
+        if (result.resume) result.resume_role = role_e::windows_session;
         break;
       case control_e::terminate:
         result.permission = permission_e::terminate;
@@ -520,7 +534,7 @@ namespace remote_session {
     if (role == role_e::input) {
       return {.source = capture_source_e::synthetic_black};
     }
-    if (role == role_e::monitor) {
+    if (role == role_e::monitor || role == role_e::windows_session) {
       if (!output || output->empty()) {
         return {.source = capture_source_e::invalid};
       }

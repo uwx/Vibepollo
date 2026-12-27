@@ -23,6 +23,7 @@ namespace VDISPLAY {
   std::optional<std::shared_ptr<void>> retain_borrow_native_resources();
 
   struct FramePushTarget {
+    std::uint32_t driver_process_id {};
     std::uint64_t lease_id {};
     std::uint64_t display_id {};
     std::uint64_t display_generation {};

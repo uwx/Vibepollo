@@ -41,6 +41,9 @@ TEST(SunshineVirtualDisplayPackaging, RequiredPayloadIsTypedAndInstalledInDedica
   EXPECT_EQ(contract::driver_destination, "drivers/sunshine");
   EXPECT_EQ(contract::vulkan_layer_destination, "drivers/sunshine/vulkan-layer");
   EXPECT_EQ(contract::sudovda_destination, "drivers/sudovda");
+  // registration.cpp looks for the provider at exactly this place.
+  EXPECT_TRUE(contains(contract::rds_provider_files, "rds/VibepolloRdsProvider.dll"));
+  EXPECT_EQ(contract::rds_provider_destination, "drivers/sunshine/rds");
 }
 
 TEST(SunshineVirtualDisplayPackaging, VulkanHdrLayerContractIsOptOutAndCoLocated) {
@@ -148,8 +151,8 @@ TEST(SunshineVirtualDisplayPackaging, RenderAdapterSelectionUsesConfiguredThenDe
 }
 
 TEST(SunshineVirtualDisplayPackaging, DriverRefreshConsumesPinnedLibvirtualdisplayRelease) {
-  EXPECT_EQ(contract::libvirtualdisplay_repository, "Nonary/libvirtualdisplay");
-  EXPECT_EQ(contract::libvirtualdisplay_release_tag, "v1.6.5");
+  EXPECT_EQ(contract::libvirtualdisplay_repository, "uwx/libvirtualdisplay");
+  EXPECT_EQ(contract::libvirtualdisplay_release_tag, "v1.7.0");
 }
 
 TEST(SunshineVirtualDisplayPackaging, DriverRefreshUsesThePinnedReleasePayload) {

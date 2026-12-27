@@ -68,6 +68,7 @@ extern "C" {
   #include "src/platform/windows/display_helper_integration.h"
   #include "src/platform/windows/display_vram.h"
   #include "src/platform/windows/misc.h"
+  #include "src/platform/windows/rds/session_manager.h"
   #include "src/platform/windows/rtx_hdr_runtime.h"
   #include "src/platform/windows/virtual_display.h"
   #include "uuid.h"
@@ -2962,6 +2963,14 @@ namespace video {
     const bool log_failure = true
   ) {
     if (require_exact_output) {
+#ifdef _WIN32
+      // A Windows Session display belongs to another session, so it is never enumerable here.
+      if (required_output && platf::rds::is_rds_output(*required_output)) {
+        display_names = {*required_output};
+        current_display_index = 0;
+        return;
+      }
+#endif
       display_names = platf::display_names(dev_type);
       if (!required_output || required_output->empty()) {
         BOOST_LOG(error) << "Remote monitor capture has no assigned output; refusing global display selection.";

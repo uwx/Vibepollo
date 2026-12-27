@@ -7,6 +7,7 @@ namespace sunshine::virtual_display_package_contract {
   inline constexpr auto required_driver_files = std::to_array<std::string_view>({@SUNSHINE_VDD_DRIVER_REQUIRED_FILES_CPP@});
   inline constexpr auto optional_driver_files = std::to_array<std::string_view>({@SUNSHINE_VDD_DRIVER_OPTIONAL_FILES_CPP@});
   inline constexpr auto vulkan_layer_files = std::to_array<std::string_view>({@SUNSHINE_VDD_VULKAN_LAYER_FILES_CPP@});
+  inline constexpr auto rds_provider_files = std::to_array<std::string_view>({@SUNSHINE_VDD_RDS_PROVIDER_FILES_CPP@});
   inline constexpr auto truehdr_files = std::to_array<std::string_view>({@SUNSHINE_VDD_TRUEHDR_FILES_CPP@});
   inline constexpr auto conflict_product_names = std::to_array<std::string_view>({@SUNSHINE_VDD_CONFLICT_PRODUCT_NAMES_CPP@});
   inline constexpr auto msi_install_operations = std::to_array<std::string_view>({@SUNSHINE_VDD_MSI_INSTALL_OPERATIONS_CPP@});
@@ -18,6 +19,7 @@ namespace sunshine::virtual_display_package_contract {
 
   inline constexpr std::string_view driver_destination = "@SUNSHINE_VDD_DRIVER_DESTINATION@";
   inline constexpr std::string_view vulkan_layer_destination = "@SUNSHINE_VDD_VULKAN_LAYER_DESTINATION@";
+  inline constexpr std::string_view rds_provider_destination = "@SUNSHINE_VDD_RDS_PROVIDER_DESTINATION@";
   inline constexpr std::string_view sudovda_destination = "@SUNSHINE_VDD_SUDOVDA_DESTINATION@";
   inline constexpr std::string_view truehdr_repository = "@SUNSHINE_VDD_TRUEHDR_REPOSITORY@";
   inline constexpr std::string_view truehdr_release_tag = "@SUNSHINE_VDD_TRUEHDR_RELEASE_TAG@";

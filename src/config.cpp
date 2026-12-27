@@ -76,6 +76,7 @@
   #include <Windows.h>
   #include "platform/windows/hotkey_manager.h"
   #include "platform/windows/misc.h"
+  #include "platform/windows/rds/registration.h"
   #include "platform/windows/rtx_hdr_runtime.h"
 
   #include <shellapi.h>
@@ -940,6 +941,7 @@ namespace config {
     false,  // remote_monitor_disconnect_on_client_disconnect
     false,  // remote_monitor_terminate_on_first_request
     true,  // remote_monitor_confirm_app_replacement
+    false,  // windows_session_enabled
 
     {
       video_t::dd_t::config_option_e::verify_only,  // configuration_option
@@ -1963,6 +1965,7 @@ namespace config {
     bool_f(vars, "remote_monitor_disconnect_on_client_disconnect", video.remote_monitor_disconnect_on_client_disconnect);
     bool_f(vars, "remote_monitor_terminate_on_first_request", video.remote_monitor_terminate_on_first_request);
     bool_f(vars, "remote_monitor_confirm_app_replacement", video.remote_monitor_confirm_app_replacement);
+    bool_f(vars, "windows_session_enabled", video.windows_session_enabled);
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);
     generic_f(vars, "dd_resolution_option", video.dd.resolution_option, dd::resolution_option_from_view);
@@ -3344,6 +3347,7 @@ namespace config {
       const auto prev_rtx_hdr_saturation = video.rtx_hdr.saturation;
       const auto prev_rtx_hdr_middle_gray = video.rtx_hdr.middle_gray;
       const auto prev_rtx_hdr_peak_brightness = video.rtx_hdr.peak_brightness;
+      const auto prev_windows_session_enabled = video.windows_session_enabled;
 #endif
       const auto prev_session_history_enabled = sunshine.session_history_enabled;
       const auto prev_realtime_stats_enabled = sunshine.realtime_stats_enabled;
@@ -3389,6 +3393,9 @@ namespace config {
           prev_rtx_hdr_peak_brightness != video.rtx_hdr.peak_brightness;
         if (rtx_hdr_live_changed) {
           platf::rtx_hdr::notify_live_settings_changed();
+        }
+        if (video.windows_session_enabled != prev_windows_session_enabled) {
+          platf::rds::reconcile(video.windows_session_enabled);
         }
 #endif
 

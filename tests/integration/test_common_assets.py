@@ -39,7 +39,7 @@ def main():
     source_artwork = repository / "src_assets/common/assets/remote-session"
     static_assets = {
         f"remote-session/{name}": (source_artwork / name).read_bytes()
-        for name in ("remote-monitor.png", "remote-input.png", "disconnect-remote-monitor.png")
+        for name in ("remote-monitor.png", "remote-input.png", "disconnect-remote-monitor.png", "windows-session.png")
     }
     static_assets.update({
         "desktop.png": b"root asset",

@@ -41,6 +41,7 @@ namespace {
   public:
     explicit Resources(vdd::FrameRingRegisterRequest request): request_(request) {}
     vdd::FrameRingRegisterRequest request() const override { return request_; }
+    void registration_issued() override { ++registrations_issued; }
     fp::Access wait(std::uint32_t timeout) override { wait_timeout = timeout; return wait_result; }
     fp::Access acquire(std::uint32_t slot, std::uint64_t key, std::uint32_t timeout) override {
       ++attempts;
@@ -74,7 +75,7 @@ namespace {
     std::array<std::uint64_t, 4> keys {};
     std::array<bool, 4> held {};
     std::uint32_t lost_slot {99}, wait_timeout {}, copied_slot {};
-    int attempts {}, max_held {}, held_count {}, copies {};
+    int attempts {}, max_held {}, held_count {}, copies {}, registrations_issued {};
     bool release_fail {};
     fp::Access wait_result {fp::Access::Acquired}, copy_result {fp::Access::Acquired};
     std::chrono::milliseconds copy_delay {};
@@ -130,9 +131,10 @@ namespace {
           auto v = vdd::ProtocolVersion {}; v.minor = 7;
           std::memcpy(out, &v, sizeof(v)); returned = sizeof(v); return true;
         }
-        if (code == vdd::kIoctlQueryFrameTransportCapabilities && capable) {
+        if (code == vdd::kIoctlQueryFrameTransportCapabilities) {
           auto c = vdd::FrameTransportCapabilities {};
-          c.capabilities = vdd::kFrameTransportCapabilityKeyedMutexRing; c.max_ring_slots = 4;
+          if (capable) c.capabilities = vdd::kFrameTransportCapabilityKeyedMutexRing;
+          c.max_ring_slots = 4;
           if (bad_capability) ++c.version;
           std::memcpy(out, &c, sizeof(c)); returned = sizeof(c); return true;
         }
@@ -367,6 +369,20 @@ TEST_F(Fixture, TimeoutBeforeDispatchRetainsSourceAndFencesLateArrival) {
   EXPECT_EQ(wire.complete_delayed(), vdd::FrameWireStatus::StaleGeneration);
   EXPECT_TRUE(weak.expired()); EXPECT_EQ(importer.calls, 0);
   EXPECT_EQ(wire.calls.back(), vdd::kIoctlClearFrameRing);
+}
+TEST_F(Fixture, DriverSideHandlesChangeOwnerOnlyWhenRegistrationIsIssued) {
+  Wire incapable {*this}; incapable.capable = false;
+  auto unused = std::make_shared<Resources>(request);
+  fp::Session first {incapable};
+  EXPECT_EQ(first.start(unused), fp::Status::Unsupported);
+  EXPECT_EQ(unused->registrations_issued, 0);
+
+  // The driver may have received the handles even though no reply came back.
+  Wire lossy {*this}; lossy.timeout_after = true;
+  auto issued = std::make_shared<Resources>(request);
+  fp::Session second {lossy};
+  EXPECT_EQ(second.start(issued), fp::Status::TransportError);
+  EXPECT_EQ(issued->registrations_issued, 1);
 }
 TEST_F(Fixture, LostRegistrationReplyCancelsOwnedDuplicates) {
   Wire wire {*this}; wire.timeout_after = true;

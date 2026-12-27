@@ -103,12 +103,16 @@ namespace input {
     uint16_t key = 0;
     uint8_t flags = 0;
   };
-  // Keyboard devices are global, but presses and repeat timers belong to clients.
-  static std::unordered_map<uint16_t, host_key_t> host_keys;
-  static std::array<std::uint8_t, BUTTON_X2 + 1> mouse_press {};
-  // The logical release may precede the host release by 10 ms. Keep ownership
-  // until the host receives the release, including during session cleanup.
-  static std::array<input_t *, BUTTON_X2 + 1> mouse_press_owner {};
+  // What is held down on one set of host devices. Those devices are shared by every
+  // stream that controls the same desktop, but presses and repeat timers belong to clients.
+  struct host_state_t {
+    std::unordered_map<uint16_t, host_key_t> keys;
+    std::array<std::uint8_t, BUTTON_X2 + 1> mouse_press {};
+    // The logical release may precede the host release by 10 ms. Keep ownership
+    // until the host receives the release, including during session cleanup.
+    std::array<input_t *, BUTTON_X2 + 1> mouse_press_owner {};
+  };
+  static host_state_t console_state;
 
   static platf::input_t platf_input;
   class platform_mouse_backend_t: public mouse_input::backend_t {
@@ -270,6 +274,14 @@ namespace input {
     controller_speaker_pcm::owner_bindings speaker_bindings;
     std::unique_ptr<platf::client_input_t> client_context;
 
+    // A stream with its own sink controls a different desktop, so a key it holds
+    // must neither block nor release the same key on the console.
+    std::shared_ptr<sink_t> sink;
+    host_state_t sink_state;
+    host_state_t &host() {
+      return sink ? sink_state : console_state;
+    }
+
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;
     platf::feedback_queue_t feedback_queue;
     bool persist_gamepads = false;
@@ -294,6 +306,43 @@ namespace input {
     int32_t accumulated_vscroll_delta;
     int32_t accumulated_hscroll_delta;
   };
+
+  void send_keyboard(input_t &input, const uint16_t key, const bool release, const uint8_t flags) {
+    if (input.sink) {
+      input.sink->keyboard(key, release, flags);
+    } else {
+      platf::keyboard_update(platf_input, key, release, flags);
+    }
+  }
+
+  void send_mouse_button(input_t &input, const int button, const bool release) {
+    if (input.sink) {
+      input.sink->button_mouse(button, release);
+    } else {
+      platf::button_mouse(platf_input, button, release);
+    }
+  }
+
+  bool uses_native_key_repeat(const input_t &input, [[maybe_unused]] const uint16_t key) {
+#ifdef _WIN32
+    return !input.sink && platf::keyboard_uses_native_repeat(platf_input, key);
+#else
+    (void) input;
+    return false;
+#endif
+  }
+
+  bool requires_full_scroll_ticks(const input_t &input) {
+    if (!config::input.high_resolution_scrolling) {
+      return true;
+    }
+#ifdef _WIN32
+    return !input.sink && platf::mouse_requires_scroll_ticks(platf_input);
+#else
+    (void) input;
+    return false;
+#endif
+  }
 
   struct validated_input_packet_t {
     std::uint32_t magic = 0;
@@ -656,7 +705,13 @@ namespace input {
     }
 
     input->mouse_left_button_delay = false;
-    mouse_controller->move_relative({util::endian::big(packet->deltaX), util::endian::big(packet->deltaY)});
+    const int delta_x = util::endian::big(packet->deltaX);
+    const int delta_y = util::endian::big(packet->deltaY);
+    if (input->sink) {
+      input->sink->move_mouse(delta_x, delta_y);
+    } else {
+      mouse_controller->move_relative({delta_x, delta_y});
+    }
   }
 
   geometry::contact_event_e geometry_contact_event(const std::uint8_t event_type) {
@@ -849,6 +904,10 @@ namespace input {
       touch_port_dim_y
     };
 
+    if (input->sink) {
+      input->sink->abs_mouse(abs_port, tpcoords->first, tpcoords->second);
+      return;
+    }
     mouse_controller->move_absolute(
       {abs_port.offset_x, abs_port.offset_y, abs_port.width, abs_port.height},
       {tpcoords->first, tpcoords->second}
@@ -861,6 +920,7 @@ namespace input {
       return;
     }
     auto button = util::endian::big(packet->button);
+    auto &[host_keys, mouse_press, mouse_press_owner] = input->host();
     if (button <= 0 || button >= mouse_press.size()) {
       return;
     }
@@ -895,12 +955,13 @@ namespace input {
     if (button == BUTTON_LEFT && release && input->mouse_left_button_delay && !input->mouse_left_button_timeout) {
       auto f = [input]() {
         input->mouse_left_button_timeout = nullptr;
-        if (mouse_press[BUTTON_LEFT] || mouse_press_owner[BUTTON_LEFT] != input.get()) {
+        auto &host = input->host();
+        if (host.mouse_press[BUTTON_LEFT] || host.mouse_press_owner[BUTTON_LEFT] != input.get()) {
           // A newer press must not be released by this old timer.
           return;
         }
-        platf::button_mouse(platf_input, BUTTON_LEFT, true);
-        mouse_press_owner[BUTTON_LEFT] = nullptr;
+        send_mouse_button(*input, BUTTON_LEFT, true);
+        host.mouse_press_owner[BUTTON_LEFT] = nullptr;
       };
 
       input->mouse_left_button_timeout = task_pool.pushDelayed(std::move(f), 10ms).task_id;
@@ -911,8 +972,8 @@ namespace input {
       button == BUTTON_RIGHT && !release && input->mouse_left_button_delay &&
       input->mouse_left_button_timeout
     ) {
-      platf::button_mouse(platf_input, BUTTON_RIGHT, false);
-      platf::button_mouse(platf_input, BUTTON_RIGHT, true);
+      send_mouse_button(*input, BUTTON_RIGHT, false);
+      send_mouse_button(*input, BUTTON_RIGHT, true);
 
       mouse_press[BUTTON_RIGHT] = false;
       mouse_press_owner[BUTTON_RIGHT] = nullptr;
@@ -920,7 +981,7 @@ namespace input {
       return;
     }
 
-    platf::button_mouse(platf_input, button, release);
+    send_mouse_button(*input, button, release);
     if (button > 0 && button < mouse_press_owner.size()) {
       mouse_press_owner[button] = release ? nullptr : input.get();
     }
@@ -1009,37 +1070,39 @@ namespace input {
     }
   }
 
-  void release_key(const held_key_t &key) {
+  void release_key(input_t &input, const held_key_t &key) {
+    auto &host_keys = input.host().keys;
     auto it = host_keys.find(host_keycode(key.host_key));
     if (it != host_keys.end() && --it->second.owners == 0) {
-      platf::keyboard_update(platf_input, it->second.key, true, it->second.flags);
+      send_keyboard(input, it->second.key, true, it->second.flags);
       host_keys.erase(it);
     }
   }
 
-  void send_key_and_modifiers(const held_key_t &key, int shortcut_flags) {
+  void send_key_and_modifiers(input_t &input, const held_key_t &key) {
     // Synthetic modifiers are temporary. Never release a real host modifier
     // owned by this or another client (including a remapped ordinary key).
     uint8_t synthetic = 0;
+    const auto &host_keys = input.host().keys;
     const auto inject = [&](uint8_t mask, int shortcut, uint16_t generic, uint16_t left, uint16_t right) {
-      if ((key.modifiers & mask) && !(shortcut_flags & shortcut) &&
+      if ((key.modifiers & mask) && !(input.shortcutFlags & shortcut) &&
           !host_keys.contains(left) && !host_keys.contains(right)) {
         synthetic |= mask;
-        platf::keyboard_update(platf_input, generic, false, key.flags);
+        send_keyboard(input, generic, false, key.flags);
       }
     };
     inject(MODIFIER_SHIFT, input_t::SHIFT, VKEY_SHIFT, VKEY_LSHIFT, VKEY_RSHIFT);
     inject(MODIFIER_CTRL, input_t::CTRL, VKEY_CONTROL, VKEY_LCONTROL, VKEY_RCONTROL);
     inject(MODIFIER_ALT, input_t::ALT, VKEY_MENU, VKEY_LMENU, VKEY_RMENU);
-    platf::keyboard_update(platf_input, key.host_key, false, key.flags);
+    send_keyboard(input, key.host_key, false, key.flags);
     if (synthetic & MODIFIER_SHIFT) {
-      platf::keyboard_update(platf_input, VKEY_SHIFT, true, key.flags);
+      send_keyboard(input, VKEY_SHIFT, true, key.flags);
     }
     if (synthetic & MODIFIER_CTRL) {
-      platf::keyboard_update(platf_input, VKEY_CONTROL, true, key.flags);
+      send_keyboard(input, VKEY_CONTROL, true, key.flags);
     }
     if (synthetic & MODIFIER_ALT) {
-      platf::keyboard_update(platf_input, VKEY_MENU, true, key.flags);
+      send_keyboard(input, VKEY_MENU, true, key.flags);
     }
   }
 
@@ -1050,17 +1113,13 @@ namespace input {
       return;
     }
     auto held = it->second;
-    const auto &host = host_keys.at(host_keycode(held.host_key));
+    const auto &host = input->host().keys.at(host_keycode(held.host_key));
     held.host_key = host.key;
     held.flags = host.flags;
     // A HID keyboard repeats held keys in Windows. Sending repeated identical
     // HID downs has no effect, and re-sending temporary modifier transitions
     // around them would instead pulse those modifiers on every timer tick.
-    bool native_repeat = false;
-#ifdef _WIN32
-    native_repeat = platf::keyboard_uses_native_repeat(platf_input, host.key);
-#endif
-    if (!native_repeat) send_key_and_modifiers(held, input->shortcutFlags);
+    if (!uses_native_key_repeat(*input, host.key)) send_key_and_modifiers(*input, held);
     input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, input, key_code).task_id;
   }
 
@@ -1108,7 +1167,7 @@ namespace input {
         task_pool.cancel(input->key_press_repeat_id);
         input->key_press_repeat_id = nullptr;
       }
-      release_key(it->second);
+      release_key(*input, it->second);
       input->keys.erase(it);
       refresh_shortcut_flags(*input);
       return;
@@ -1116,7 +1175,9 @@ namespace input {
     if (!config::input.keyboard || it != input->keys.end()) {
       return;
     }
-    if (input->shortcutFlags == input_t::SHORTCUT && apply_shortcut(key_code) > 0) {
+    // The shortcuts change what console streams capture, so a stream of another
+    // desktop passes them through instead.
+    if (!input->sink && input->shortcutFlags == input_t::SHORTCUT && apply_shortcut(key_code) > 0) {
       return;
     }
 
@@ -1150,24 +1211,20 @@ namespace input {
       synthetic_modifiers,
     };
     input->keys.emplace(key_code, held);
-    auto &host = host_keys[host_keycode(held.host_key)];
+    auto &host = input->host().keys[host_keycode(held.host_key)];
     if (host.owners++ == 0) {
       host.key = held.host_key;
       host.flags = held.flags;
-      send_key_and_modifiers(held, input->shortcutFlags);
+      send_key_and_modifiers(*input, held);
     }
     refresh_shortcut_flags(*input);
     task_pool.cancel(input->key_press_repeat_id);
     input->key_press_repeat_id = nullptr;
     input->repeating_key = key_code;
-    bool native_repeat = false;
-#ifdef _WIN32
     // The platform pins each held key to its initial route until release,
     // including when a failed VHF child is removed. Windows already repeats
     // VHF keys, so do not create a periodic no-op timer for those keys.
-    native_repeat = platf::keyboard_uses_native_repeat(platf_input, host.key);
-#endif
-    if (!native_repeat && config::input.key_repeat_delay.count() > 0) {
+    if (!uses_native_key_repeat(*input, host.key) && config::input.key_repeat_delay.count() > 0) {
       input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, input, key_code).task_id;
     }
   }
@@ -1182,16 +1239,13 @@ namespace input {
       return;
     }
 
-    bool full_ticks_only = !config::input.high_resolution_scrolling;
-#ifdef _WIN32
-    full_ticks_only = full_ticks_only || platf::mouse_requires_scroll_ticks(platf_input);
-#endif
-    if (!full_ticks_only) {
-      const auto delta = scroll_policy::pass_through(input->accumulated_vscroll_delta, util::endian::big(packet->scrollAmt1));
-      platf::scroll(platf_input, delta);
-    } else {
-      const auto full_ticks = scroll_policy::accumulate(input->accumulated_vscroll_delta, util::endian::big(packet->scrollAmt1));
-      if (full_ticks) platf::scroll(platf_input, full_ticks);
+    const auto send = [&](const int distance) {
+      input->sink ? input->sink->scroll(distance) : platf::scroll(platf_input, distance);
+    };
+    if (!requires_full_scroll_ticks(*input)) {
+      send(scroll_policy::pass_through(input->accumulated_vscroll_delta, util::endian::big(packet->scrollAmt1)));
+    } else if (const auto full_ticks = scroll_policy::accumulate(input->accumulated_vscroll_delta, util::endian::big(packet->scrollAmt1))) {
+      send(full_ticks);
     }
   }
 
@@ -1205,26 +1259,27 @@ namespace input {
       return;
     }
 
-    bool full_ticks_only = !config::input.high_resolution_scrolling;
-#ifdef _WIN32
-    full_ticks_only = full_ticks_only || platf::mouse_requires_scroll_ticks(platf_input);
-#endif
-    if (!full_ticks_only) {
-      const auto delta = scroll_policy::pass_through(input->accumulated_hscroll_delta, util::endian::big(packet->scrollAmount));
-      platf::hscroll(platf_input, delta);
-    } else {
-      const auto full_ticks = scroll_policy::accumulate(input->accumulated_hscroll_delta, util::endian::big(packet->scrollAmount));
-      if (full_ticks) platf::hscroll(platf_input, full_ticks);
+    const auto send = [&](const int distance) {
+      input->sink ? input->sink->hscroll(distance) : platf::hscroll(platf_input, distance);
+    };
+    if (!requires_full_scroll_ticks(*input)) {
+      send(scroll_policy::pass_through(input->accumulated_hscroll_delta, util::endian::big(packet->scrollAmount)));
+    } else if (const auto full_ticks = scroll_policy::accumulate(input->accumulated_hscroll_delta, util::endian::big(packet->scrollAmount))) {
+      send(full_ticks);
     }
   }
 
-  void passthrough(PNV_UNICODE_PACKET packet) {
+  void passthrough(std::shared_ptr<input_t> &input, PNV_UNICODE_PACKET packet) {
     if (!config::input.keyboard) {
       return;
     }
 
     int size = util::endian::big(packet->header.size) - sizeof(packet->header.magic);
-    platf::unicode(platf_input, packet->text, size);
+    if (input->sink) {
+      input->sink->unicode(packet->text, size);
+    } else {
+      platf::unicode(platf_input, packet->text, size);
+    }
   }
 
   /**
@@ -1408,7 +1463,7 @@ namespace input {
    * @param packet The touch packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_TOUCH_PACKET packet) {
-    if (!config::input.mouse) {
+    if (!config::input.mouse || input->sink) {
       return;
     }
 
@@ -1472,7 +1527,7 @@ namespace input {
    * @param packet The pen packet.
    */
   void passthrough(std::shared_ptr<input_t> &input, PSS_PEN_PACKET packet) {
-    if (!config::input.mouse) {
+    if (!config::input.mouse || input->sink) {
       return;
     }
 
@@ -2152,7 +2207,7 @@ namespace input {
           break;
         }
         case UTF8_TEXT_EVENT_MAGIC:
-          passthrough((PNV_UNICODE_PACKET) payload);
+          passthrough(input, (PNV_UNICODE_PACKET) payload);
           break;
         case MULTI_CONTROLLER_MAGIC_GEN5:
           passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
@@ -2367,15 +2422,16 @@ namespace input {
       input->key_press_repeat_id = nullptr;
       task_pool.cancel(input->mouse_left_button_timeout);
       input->mouse_left_button_timeout = nullptr;
-      for (int x = 1; x < mouse_press.size(); ++x) {
-        if (mouse_press_owner[x] == input.get()) {
-          platf::button_mouse(platf_input, x, true);
-          mouse_press[x] = false;
-          mouse_press_owner[x] = nullptr;
+      auto &host = input->host();
+      for (int x = 1; x < host.mouse_press.size(); ++x) {
+        if (host.mouse_press_owner[x] == input.get()) {
+          send_mouse_button(*input, x, true);
+          host.mouse_press[x] = false;
+          host.mouse_press_owner[x] = nullptr;
         }
       }
       for (const auto &[client_key, held] : input->keys) {
-        release_key(held);
+        release_key(*input, held);
       }
       input->keys.clear();
       input->shortcutFlags = 0;
@@ -2433,14 +2489,18 @@ namespace input {
     return input && input->allocated_gamepads.load(std::memory_order_relaxed) != 0;
   }
 
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads) {
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads, std::shared_ptr<sink_t> sink) {
     auto input = std::make_shared<input_t>(
       mail->event<input::touch_port_t>(mail::touch_port),
       mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback, platf::GAMEPAD_FEEDBACK_QUEUE_CAPACITY, false),
       guide_button
     );
     input->persist_gamepads = persist_gamepads;
+    input->sink = std::move(sink);
     start_input_geometry_refresh(input);
+    if (input->sink) {
+      return input;
+    }
 
     // Workaround to ensure new frames will be captured when a client connects
     task_pool.pushDelayed([]() {

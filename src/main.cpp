@@ -54,6 +54,7 @@
   #include "src/platform/windows/frame_limiter_nvcp.h"
   #include "src/platform/windows/misc.h"
   #include "src/platform/windows/playnite_integration.h"
+  #include "src/platform/windows/rds/registration.h"
   #include "src/platform/windows/rtss_integration.h"
   #include "src/platform/windows/startup_encoder_probe_policy.h"
   #include "src/platform/windows/virtual_display.h"
@@ -352,6 +353,14 @@ int main(int argc, char *argv[]) {
     return *result;
   }
 
+#ifdef _WIN32
+  // Uninstall must remove the provider even if the host configuration or
+  // bundled default assets are missing or invalid.
+  if (argc == 2 && std::string_view {argv[1]} == "--rds-unregister") {
+    return platf::rds::unregister();
+  }
+#endif
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   // Use UTF-8 conversion for the default C++ locale (used by boost::log)
@@ -530,6 +539,11 @@ int main(int argc, char *argv[]) {
     // Unload dynamic library to survive driver re-installation
     nvprefs_instance.unload();
   }
+
+  platf::rds::reconcile(config::video.windows_session_enabled);
+  auto windows_session_setup_guard = util::fail_guard([]() {
+    platf::rds::finish_reconcile();
+  });
 
   // Wait as long as possible to terminate Sunshine.exe during logoff/shutdown
   SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);

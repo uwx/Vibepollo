@@ -46,8 +46,10 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE : DWORD {
 #include "src/platform/common.h"
 #if defined(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE) && SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
 #include "src/platform/windows/display_frame_push.h"
+#include "src/platform/windows/display_rds.h"
 #endif
 #include "src/platform/windows/frame_push_capture_policy.h"
+#include "src/platform/windows/rds/session_manager.h"
 #include "src/platform/windows/virtual_display.h"
 #include "src/video.h"
 #include "utf_utils.h"
@@ -769,13 +771,7 @@ namespace platf::dxgi {
     }
   }
 
-  int display_base_t::init(
-    const ::video::config_t &config,
-    const std::string &display_name,
-    const bool skip_dd_test,
-    const std::optional<LUID> &required_adapter_luid,
-    const bool preserve_capture_for_input_geometry
-  ) {
+  void display_base_t::init_process_once() {
     static std::once_flag windows_cpp_once_flag;
 
     std::call_once(windows_cpp_once_flag, []() {
@@ -800,11 +796,9 @@ namespace platf::dxgi {
         MH_EnableHook(MH_ALL_HOOKS);
       }
     });
+  }
 
-    // Get rectangle of full desktop for absolute mouse coordinates
-    env_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-    env_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-
+  void display_base_t::init_frame_rate(const ::video::config_t &config) {
     display_refresh_rate = {0, 1};
     display_refresh_rate_rounded = 0;
     client_frame_rate = config.framerate;
@@ -813,6 +807,76 @@ namespace platf::dxgi {
       AVRational fps = ::video::framerateX100_to_rational(config.framerateX100);
       client_frame_rate_strict = DXGI_RATIONAL {static_cast<UINT>(fps.num), static_cast<UINT>(fps.den)};
     }
+  }
+
+  int display_base_t::init_for_adapter(
+    const ::video::config_t &config,
+    const LUID &adapter_luid,
+    const int display_width,
+    const int display_height,
+    const int refresh_millihz
+  ) {
+    init_process_once();
+    init_frame_rate(config);
+    if (refresh_millihz > 0) {
+      display_refresh_rate = {static_cast<UINT>(refresh_millihz), 1000};
+      display_refresh_rate_rounded = (refresh_millihz + 500) / 1000;
+    }
+
+    auto status = CreateDXGIFactory1(IID_IDXGIFactory1, (void **) &factory);
+    if (FAILED(status)) {
+      BOOST_LOG(error) << "Failed to create DXGIFactory1 [0x"sv << util::hex(status).to_string_view() << ']';
+      return -1;
+    }
+    for (UINT index = 0; !adapter; ++index) {
+      adapter_t::pointer candidate_p = nullptr;
+      if (FAILED(factory->EnumAdapters1(index, &candidate_p)) || !candidate_p) {
+        BOOST_LOG(error) << "The graphics adapter that renders this display is no longer available."sv;
+        return -1;
+      }
+      adapter_t candidate {candidate_p};
+      DXGI_ADAPTER_DESC1 desc {};
+      if (SUCCEEDED(candidate->GetDesc1(&desc)) && luid_equal(desc.AdapterLuid, adapter_luid)) {
+        adapter = std::move(candidate);
+      }
+    }
+
+    // The display is its session's whole desktop.
+    offset_x = 0;
+    offset_y = 0;
+    env_width = width = width_before_rotation = display_width;
+    env_height = height = height_before_rotation = display_height;
+    display_rotation = DXGI_MODE_ROTATION_IDENTITY;
+    captured_color_desc = {};
+    captured_color_desc.BitsPerColor = 8;
+    captured_color_desc.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    captured_hdr_state = false;
+    captured_hdr_state_valid = true;
+
+    if (init_device() != 0) {
+      return -1;
+    }
+    if (!timer || !*timer) {
+      BOOST_LOG(error) << "Uninitialized high precision timer";
+      return -1;
+    }
+    return 0;
+  }
+
+  int display_base_t::init(
+    const ::video::config_t &config,
+    const std::string &display_name,
+    const bool skip_dd_test,
+    const std::optional<LUID> &required_adapter_luid,
+    const bool preserve_capture_for_input_geometry
+  ) {
+    init_process_once();
+
+    // Get rectangle of full desktop for absolute mouse coordinates
+    env_width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    env_height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+
+    init_frame_rate(config);
 
     HRESULT status;
 
@@ -1013,6 +1077,13 @@ namespace platf::dxgi {
       return -1;
     }
 
+    if (init_device() != 0) {
+      return -1;
+    }
+    return init_output_state(preserve_capture_for_input_geometry);
+  }
+
+  int display_base_t::init_device() {
     D3D_FEATURE_LEVEL featureLevels[] {
       D3D_FEATURE_LEVEL_11_1,
       D3D_FEATURE_LEVEL_11_0,
@@ -1023,7 +1094,8 @@ namespace platf::dxgi {
       D3D_FEATURE_LEVEL_9_1
     };
 
-    status = adapter->QueryInterface(IID_IDXGIAdapter, (void **) &adapter_p);
+    adapter_t::pointer adapter_p;
+    HRESULT status = adapter->QueryInterface(IID_IDXGIAdapter, (void **) &adapter_p);
     if (FAILED(status)) {
       BOOST_LOG(error) << "Failed to query IDXGIAdapter interface"sv;
       return -1;
@@ -1182,8 +1254,12 @@ namespace platf::dxgi {
       }
     }
 
+    return 0;
+  }
+
+  int display_base_t::init_output_state(const bool preserve_capture_for_input_geometry) {
     dxgi::output6_t output6 {};
-    status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
+    const HRESULT status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
     if (SUCCEEDED(status)) {
       DXGI_OUTPUT_DESC1 desc1 {};
       if (FAILED(output6->GetDesc1(&desc1))) return -1;
@@ -1630,6 +1706,21 @@ namespace platf {
         .LowPart = required_adapter->low_part,
         .HighPart = required_adapter->high_part,
       };
+    }
+
+    // Every other backend captures the console, so a Windows Session never falls through to them.
+    if (rds::is_rds_output(display_name)) {
+      if (hwdevice_type != mem_type_e::dxgi) {
+        rds::fail(display_name, "Windows Session needs a hardware encoder");
+        return nullptr;
+      }
+#if defined(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE) && SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
+      auto disp = std::make_shared<dxgi::display_rds_vram_t>();
+      if (disp->init(config, display_name, required_adapter_luid) == 0) {
+        return disp;
+      }
+#endif
+      return nullptr;
     }
 
     const auto &capture_mode = config::video.capture;

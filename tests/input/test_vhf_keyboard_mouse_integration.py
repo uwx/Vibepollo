@@ -443,7 +443,8 @@ def main():
         'void vhf_gamepad_t::keyboard_mouse_relative(',
         'bool vhf_gamepad_t::keyboard_mouse_absolute(',
     ))
-    input_methods = '\n'.join(block(input_source, marker) for marker in (
+    keylayout_source = (ROOT / 'src/platform/windows/keylayout.h').read_text(encoding='utf-8')
+    input_methods = block(keylayout_source, 'constexpr bool is_extended_vk(') + '\n' + '\n'.join(block(input_source, marker) for marker in (
         'input_t input()',
         'static bool use_vhf_keyboard_mouse(',
         'void abs_mouse(',

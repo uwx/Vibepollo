@@ -16,7 +16,8 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 try {
     $fixture = Join-Path $testRoot $realLock.package_root
     $names = @('driver/SunshineVirtualDisplayDriver.inf','driver/SunshineVirtualDisplayDriver.dll','driver/SunshineVirtualDisplayDriver.cat',
-        'driver/SunshineVirtualDisplayDriver.cer','tools/virtualdisplay_probe.exe','vulkan-layer/VkLayer_sunshine_hdr.dll','vulkan-layer/VkLayer_sunshine_hdr.json')
+        'driver/SunshineVirtualDisplayDriver.cer','tools/virtualdisplay_probe.exe','vulkan-layer/VkLayer_sunshine_hdr.dll','vulkan-layer/VkLayer_sunshine_hdr.json',
+        'provider/VibepolloRdsProvider.dll')
     $files = [ordered]@{}
     foreach ($name in $names) {
         $path = Join-Path $fixture $name
@@ -46,8 +47,8 @@ try {
     $fixtureLock = Join-Path $testRoot 'fixture-lock.json'
     $lock | ConvertTo-Json -Depth 6 | Set-Content $fixtureLock
     $fixtureRelease = [pscustomobject]@{tag_name=$lock.tag;draft=$false;assets=@(
-        [pscustomobject]@{name=$lock.archive_name;digest="sha256:$($lock.archive_sha256)";url='https://api.github.com/repos/Nonary/libvirtualdisplay/releases/assets/1'},
-        [pscustomobject]@{name=$lock.evidence_name;digest="sha256:$($lock.evidence_sha256)";url='https://api.github.com/repos/Nonary/libvirtualdisplay/releases/assets/2'})}
+        [pscustomobject]@{name=$lock.archive_name;digest="sha256:$($lock.archive_sha256)";url='https://api.github.com/repos/uwx/libvirtualdisplay/releases/assets/1'},
+        [pscustomobject]@{name=$lock.evidence_name;digest="sha256:$($lock.evidence_sha256)";url='https://api.github.com/repos/uwx/libvirtualdisplay/releases/assets/2'})}
     $fixtureTagRef = [pscustomobject]@{ref="refs/tags/$($lock.tag)";object=[pscustomobject]@{type='tag';sha=('a'*40)}}
     $fixtureTagObject = [pscustomobject]@{sha=('a'*40);tag=$lock.tag;object=[pscustomobject]@{type='commit';sha=$lock.source_revision}}
     $mockState = @{ reads = 0; badArchive = $false }
@@ -60,9 +61,9 @@ try {
     }
     function Invoke-WebRequest($Uri,$Headers,$OutFile) {
         $mockState.reads++
-        if ($Uri -eq 'https://api.github.com/repos/Nonary/libvirtualdisplay/releases/assets/1') {
+        if ($Uri -eq 'https://api.github.com/repos/uwx/libvirtualdisplay/releases/assets/1') {
             if ($mockState.badArchive) { 'invalid archive bytes' | Set-Content $OutFile } else { Copy-Item $fixtureArchivePath $OutFile }
-        } elseif ($Uri -eq 'https://api.github.com/repos/Nonary/libvirtualdisplay/releases/assets/2') { Copy-Item $fixtureEvidencePath $OutFile }
+        } elseif ($Uri -eq 'https://api.github.com/repos/uwx/libvirtualdisplay/releases/assets/2') { Copy-Item $fixtureEvidencePath $OutFile }
         else { throw "Unexpected network fixture download $Uri" }
     }
     $cache = Join-Path $testRoot 'cache'
@@ -120,13 +121,13 @@ try {
     $refreshAst = [Management.Automation.Language.Parser]::ParseFile($refreshPath,[ref]$null,[ref]$null)
     $versionFunction = $refreshAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-PackageVersionFromPrebuiltRoot'},$true)
     . ([scriptblock]::Create($versionFunction.Extent.Text))
-    Assert-That ((Resolve-PackageVersionFromPrebuiltRoot -Path $cache) -ceq '1.6.5.0') 'Reviewed metadata must supply real component version regardless of cache directory name'
+    Assert-That ((Resolve-PackageVersionFromPrebuiltRoot -Path $cache) -ceq '1.7.0.0') 'Reviewed metadata must supply real component version regardless of cache directory name'
     $refresh = Get-Content $refreshPath -Raw
     $gate = $refresh.IndexOf('& $producerVerifier -Repository')
     Assert-That ($gate -gt 0 -and $gate -lt $refresh.IndexOf('$resolvedPackageVersion = Resolve-PackageVersion')) 'Refresh must verify producer before version resolution/copy/build'
-    Assert-That ($realLock.tag -ceq 'v1.6.5' -and $realLock.source_revision -ceq 'b6874684d82925d0d76f487d8e4ba3ec71c9721a' -and
-        $realLock.archive_sha256 -ceq 'e37967d86c0102903bcff0bc40c5aece6653686165276c5e1045a7e11aad522d' -and
-        $realLock.driver_ver -ceq '10/29/2026,1.6.5.0') 'Reviewed production display identity must remain exact'
+    Assert-That ($realLock.tag -ceq 'v1.7.0' -and $realLock.source_revision -ceq '90f851d290fdbfc8c4e2b9c81fe37b6ca3eb46bb' -and
+        $realLock.archive_sha256 -ceq 'a8935d553d0b942c56ca7b6547836d27aec26274610b7af0dc3a114c7e32f181' -and
+        $realLock.driver_ver -ceq '12/27/2026,1.7.0.0') 'Reviewed production display identity must remain exact'
     $cmake = Get-Content (Join-Path $RepositoryRoot 'cmake/packaging/windows.cmake') -Raw
     Assert-That ($cmake.Contains('-LockPath "${SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_LOCK}"') -and
         $cmake.Contains('set(_sunshine_vdd_provenance_args -ValidateOnly)')) 'CMake must verify explicit prebuilt roots too'

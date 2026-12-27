@@ -22,14 +22,16 @@ set(SUNSHINE_VDD_VULKAN_LAYER_FILES
 set(SUNSHINE_VDD_VULKAN_LAYER_GENERATED_FILES
     vulkan-layer/VkLayer_sunshine_hdr_x86.dll
     vulkan-layer/VkLayer_sunshine_hdr_x86.json)
+set(SUNSHINE_VDD_RDS_PROVIDER_FILES rds/VibepolloRdsProvider.dll)
 set(SUNSHINE_VDD_TRUEHDR_FILES vibeshine_truehdr.dll nvngx_truehdr.dll)
 
 set(SUNSHINE_VDD_DRIVER_DESTINATION "drivers/sunshine")
 set(SUNSHINE_VDD_VULKAN_LAYER_DESTINATION "drivers/sunshine/vulkan-layer")
+set(SUNSHINE_VDD_RDS_PROVIDER_DESTINATION "drivers/sunshine/rds")
 set(SUNSHINE_VDD_SUDOVDA_DESTINATION "drivers/sudovda")
 set(SUNSHINE_VDD_TRUEHDR_REPOSITORY "Nonary/vibeshine_truehdr_runtime")
 set(SUNSHINE_VDD_TRUEHDR_RELEASE_TAG "v1.0.0")
-set(SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY "Nonary/libvirtualdisplay")
+set(SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY "uwx/libvirtualdisplay")
 # Windows packaging always stages this pinned release before it refreshes the
 # product payload. The local source checkout remains available for development,
 # but is not used to build the driver as part of product packaging.

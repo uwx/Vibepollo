@@ -13,7 +13,10 @@ namespace platf::frame_push {
   // Host ring allocation/import counterpart used by the opt-in display adapter.
   // The caller supplies its selected adapter/device and an owner-authenticated
   // live display generation; the factory never guesses a monitor or adapter.
+  // The six ring handles are duplicated into driver_process_id, because the
+  // driver's host process may not open this one.
   std::shared_ptr<ConsumerResources> create_d3d11_consumer_ring(
-    ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target);
+    ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target,
+    std::uint32_t driver_process_id);
 }
 #endif

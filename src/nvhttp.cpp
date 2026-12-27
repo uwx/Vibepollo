@@ -86,6 +86,7 @@
   #include "platform/windows/display_helper_request_policy.h"
   #include "platform/windows/display_helper_request_helpers.h"
   #include "platform/windows/misc.h"
+  #include "platform/windows/rds/session_manager.h"
   #include "platform/windows/virtual_display.h"
   #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
@@ -151,7 +152,7 @@ namespace nvhttp {
       {
         std::lock_guard lock {remote_role_owners_mutex};
         result.active = !remote_role_owners.empty();
-        for (const auto role : {remote_session::role_e::monitor, remote_session::role_e::input}) {
+        for (const auto role : {remote_session::role_e::monitor, remote_session::role_e::input, remote_session::role_e::windows_session}) {
           const auto it = remote_role_owners.find(remote_role_owner_key(uuid, role));
           if (it == remote_role_owners.end()) continue;
           caller_owner = it->second;
@@ -204,6 +205,7 @@ namespace nvhttp {
         std::lock_guard lock {remote_role_owners_mutex};
         remote_role_owners.erase(remote_role_owner_key(uuid, remote_session::role_e::monitor));
         remote_role_owners.erase(remote_role_owner_key(uuid, remote_session::role_e::input));
+        remote_role_owners.erase(remote_role_owner_key(uuid, remote_session::role_e::windows_session));
       }
       remote_session::clear_app_replacement_confirmation(uuid);
     }
@@ -229,18 +231,14 @@ namespace nvhttp {
 
   static constexpr std::string_view EMPTY_PROPERTY_TREE_ERROR_MSG = "Property tree is empty. Probably, control flow got interrupted by an unexpected C++ exception. This is a bug in Vibepollo. Moonlight-qt will report Malformed XML (missing root element)."sv;
 
-  void notify_remote_input_transport_lost(const std::string_view client_uuid, const std::uint64_t generation) {
-    host_stream_control::activity_guard_t activity;
-    if (!activity) {
-      return;
-    }
+  static void retire_remote_owner(const std::string_view client_uuid, const remote_session::role_e role, const std::uint64_t generation) {
     bool cleared_overrides = false;
     {
       std::lock_guard cleanup_lock {remote_input_cleanup_mutex};
       // Match ownership and complete destructive cleanup before a retry may
       // prepare its replacement. A generation already retired by /launch has
       // no claim on that replacement, even before its pending record exists.
-      if (!forget_remote_owner(client_uuid, remote_session::role_e::input, generation)) {
+      if (!forget_remote_owner(client_uuid, role, generation)) {
         return;
       }
       // Do not expire other pending launches while holding the cleanup gate:
@@ -257,6 +255,33 @@ namespace nvhttp {
       config::apply_config_now();
     }
   }
+
+  void notify_remote_input_transport_lost(const std::string_view client_uuid, const std::uint64_t generation) {
+    host_stream_control::activity_guard_t activity;
+    if (activity) {
+      retire_remote_owner(client_uuid, remote_session::role_e::input, generation);
+    }
+  }
+
+#ifdef _WIN32
+  // The session ended by itself, so its stream has to follow.
+  static void on_windows_session_ended(const std::string &client_uuid, const std::uint64_t generation) {
+    host_stream_control::activity_guard_t activity;
+    if (!activity) {
+      return;
+    }
+    (void) rtsp_stream::disconnect_remote_role_session(client_uuid, remote_session::role_e::windows_session, generation, false);
+    retire_remote_owner(client_uuid, remote_session::role_e::windows_session, generation);
+  }
+
+  static void end_windows_sessions() {
+    platf::rds::shutdown();
+    std::lock_guard lock {remote_role_owners_mutex};
+    std::erase_if(remote_role_owners, [](const auto &entry) {
+      return entry.second.role == remote_session::role_e::windows_session;
+    });
+  }
+#endif
 
   void notify_remote_monitor_released(const std::string_view client_uuid, const std::uint64_t generation) {
     forget_remote_owner(client_uuid, remote_session::role_e::monitor, generation);
@@ -517,6 +542,9 @@ namespace nvhttp {
       remote_display_topology::instance().set_plaintext_rtsp_warning_provider([](const std::string &) {
         return rtsp_stream::plaintext_route_warning();
       });
+#ifdef _WIN32
+      platf::rds::on_session_ended(on_windows_session_ended);
+#endif
       remote_session::register_monitor_runtime_hooks({
         .activate_or_resume = [](std::string_view uuid, std::string_view label, std::string_view requested_mode, bool hdr_requested, std::uint64_t generation) -> remote_session::monitor_runtime_state_t {
           remote_display_topology::mode_t mode;
@@ -2843,6 +2871,9 @@ namespace nvhttp {
       webrtc_stream::shutdown_all_sessions();
       proc::proc.terminate();
       remote_session::notify_monitor_shutdown();
+#ifdef _WIN32
+      end_windows_sessions();
+#endif
       {
         // Old queued RTSP workers no longer own this epoch. Complete ordinary
         // runtime cleanup/config restoration before the final physical restore.
@@ -4689,6 +4720,9 @@ namespace nvhttp {
           // Vibepollo has no separate termination permission; normal app
           // termination is authorized by the launch permission too.
           .may_terminate = has_client_perm(verified_client, PERM::launch),
+#ifdef _WIN32
+          .windows_session_enabled = config::video.windows_session_enabled,
+#endif
         };
         const remote_session::game_t game {
           .running = current_appid > 0 && current_appid != proc::input_only_app_id,
@@ -5051,6 +5085,9 @@ namespace nvhttp {
         if (synthetic_control != remote_session::control_e::input &&
             synthetic_control != remote_session::control_e::monitor &&
             synthetic_control != remote_session::control_e::resume &&
+#ifdef _WIN32
+            synthetic_control != remote_session::control_e::windows_session &&
+#endif
             synthetic_control != remote_session::control_e::running_game) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 400);
@@ -5078,11 +5115,18 @@ namespace nvhttp {
             (void) rtsp_stream::disconnect_remote_role_session(request_client_identity.uuid, remote_session::role_e::input, *generation, true);
           }
         }
+        const bool is_windows_session = synthetic_control == remote_session::control_e::windows_session;
+        if (is_windows_session) {
+          // Same for this client's previous stream. Its session stays connected and is adopted below.
+          if (const auto generation = remote_owner_generation(request_client_identity.uuid, remote_session::role_e::windows_session)) {
+            (void) rtsp_stream::disconnect_remote_role_session(request_client_identity.uuid, remote_session::role_e::windows_session, *generation, true);
+          }
+        }
         const bool no_active_sessions = !has_stream_session_activity() && proc::proc.current_app_id() <= 0;
         const auto retained_profile = retained_monitor_profile(request_client_identity.uuid);
-        const bool monitor_request = synthetic_control != remote_session::control_e::input;
+        const bool monitor_request = synthetic_control != remote_session::control_e::input && !is_windows_session;
         const auto builtin_uuid = remote_session::synthetic(
-          monitor_request ? remote_session::control_e::monitor : remote_session::control_e::input
+          monitor_request ? remote_session::control_e::monitor : synthetic_control
         ).uuid;
         // Generic Resume resolves the retained profile, including after its app
         // entry has been deleted. A cached different tile cannot replace it.
@@ -5180,7 +5224,7 @@ namespace nvhttp {
 
         const bool is_remote_input = synthetic_control == remote_session::control_e::input;
         auto launch_session = make_launch_session_from_snapshot(
-          false,
+          is_windows_session && host_audio,
           is_remote_input,
           args,
           verified_client,
@@ -5195,12 +5239,38 @@ namespace nvhttp {
           return;
         }
         launch_session->role_generation = launch_session->id;
-        launch_session->role = is_remote_input ?
-                                 remote_session::role_e::input :
-                                 remote_session::role_e::monitor;
+        launch_session->role = is_remote_input    ? remote_session::role_e::input :
+                               is_windows_session ? remote_session::role_e::windows_session :
+                                                    remote_session::role_e::monitor;
         if (monitor_profile) launch_session->monitor_profile_uuid = monitor_profile->uuid;
-        launch_session->host_audio = remote_session::uses_host_audio(launch_session->role);
+        if (!is_windows_session) launch_session->host_audio = remote_session::uses_host_audio(launch_session->role);
         launch_session->continuous_audio = false;
+#ifdef _WIN32
+        if (is_windows_session) {
+          launch_session->force_sdr = true;
+          const auto fps_millihz = launch_session->fps >= 1000 ? launch_session->fps : launch_session->fps * 1000;
+          const auto activation = platf::rds::activate({
+            .client_uuid = request_client_identity.uuid,
+            .client_name = request_client_identity.name,
+            .client_address = net::addr_to_normalized_string(request->remote_endpoint().address()),
+            .width = launch_session->width,
+            .height = launch_session->height,
+            .refresh_millihz = launch_session->exact_requested_refresh_millihz ?
+                                 static_cast<int>(launch_session->exact_requested_refresh_millihz) :
+                                 fps_millihz,
+            .generation = launch_session->role_generation,
+          });
+          if (!activation.ready) {
+            forget_remote_client(request_client_identity.uuid);
+            tree.put("root.resume", 0);
+            tree.put("root.<xmlattr>.status_code", activation.retryable ? 503 : 500);
+            tree.put("root.<xmlattr>.status_message", activation.error);
+            return;
+          }
+          launch_session->remote_capture_output = activation.output;
+          remember_remote_owner(request_client_identity.uuid, launch_session->role, launch_session->role_generation);
+        }
+#endif
         if (launch_session->role == remote_session::role_e::monitor) {
 #ifdef __linux__
           if (!monitor_profile || !monitor_profile->target) launch_session->display_power_guard = platf::display_power::acquire();
@@ -5282,6 +5352,12 @@ launch_session->exact_target_hold.reset();
             cleanup_virtual_display_if_idle_locked();
 #endif
           }
+#ifdef _WIN32
+          if (is_windows_session) {
+            platf::rds::release(request_client_identity.uuid);
+            forget_remote_client(request_client_identity.uuid);
+          }
+#endif
           tree.put("root.resume", 0);
           tree.put("root.gamesession", 0);
           tree.put("root.<xmlattr>.status_code", 403);
@@ -5306,13 +5382,19 @@ launch_session->exact_target_hold.reset();
             cleanup_virtual_display_if_idle();
 #endif
           }
+#ifdef _WIN32
+          if (is_windows_session) {
+            platf::rds::release(request_client_identity.uuid);
+            forget_remote_client(request_client_identity.uuid);
+          }
+#endif
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
           tree.put("root.<xmlattr>.status_message", "RTSP pending session admission was rejected");
           return;
         }
         keep_runtime_overrides = true;
-        if (launch_session->role != remote_session::role_e::monitor) {
+        if (is_remote_input) {
           remember_remote_owner(
             request_client_identity.uuid,
             launch_session->role,
@@ -7680,6 +7762,10 @@ launch_session->exact_target_hold.reset();
     webrtc_stream::shutdown_all_sessions();
     rtsp_stream::terminate_sessions(false);
     remote_session::notify_monitor_shutdown();
+#ifdef _WIN32
+    platf::rds::on_session_ended({});
+    platf::rds::shutdown();
+#endif
     forget_all_remote_clients();
 #if defined(_WIN32) || defined(__linux__)
     cleanup_virtual_display_if_idle();
@@ -7702,6 +7788,9 @@ launch_session->exact_target_hold.reset();
     }
     (void) rtsp_stream::disconnect_client_sessions(std::string {uuid});
     remote_session::notify_monitor_unpair(uuid);
+#ifdef _WIN32
+    platf::rds::release(uuid);
+#endif
     forget_remote_client(uuid);
 #if defined(_WIN32) || defined(__linux__)
     cleanup_virtual_display_if_idle();
@@ -7745,6 +7834,9 @@ launch_session->exact_target_hold.reset();
       if (!client) continue;
       (void) rtsp_stream::disconnect_client_sessions(client->uuid);
       remote_session::notify_monitor_unpair(client->uuid);
+#ifdef _WIN32
+      platf::rds::release(client->uuid);
+#endif
       forget_remote_client(client->uuid);
     }
 #if defined(_WIN32) || defined(__linux__)

@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 class DisplayPackagingReleaseLock(unittest.TestCase):
     def test_audited_release_identity_and_cpp_expectation(self):
         lock = json.loads((ROOT / "third-party/libvirtualdisplay-release/windows-x64.json").read_text())
-        self.assertEqual(lock["repository"], "Nonary/libvirtualdisplay")
-        self.assertEqual(lock["tag"], "v1.6.5")
-        self.assertEqual(lock["source_revision"], "b6874684d82925d0d76f487d8e4ba3ec71c9721a")
-        self.assertEqual(lock["archive_sha256"], "e37967d86c0102903bcff0bc40c5aece6653686165276c5e1045a7e11aad522d")
-        self.assertEqual(lock["driver_ver"], "10/29/2026,1.6.5.0")
+        self.assertEqual(lock["repository"], "uwx/libvirtualdisplay")
+        self.assertEqual(lock["tag"], "v1.7.0")
+        self.assertEqual(lock["source_revision"], "90f851d290fdbfc8c4e2b9c81fe37b6ca3eb46bb")
+        self.assertEqual(lock["archive_sha256"], "a8935d553d0b942c56ca7b6547836d27aec26274610b7af0dc3a114c7e32f181")
+        self.assertEqual(lock["driver_ver"], "12/27/2026,1.7.0.0")
         source = (ROOT / "tests/integration/test_virtual_display_packaging.cpp").read_text()
         tags = re.findall(r'EXPECT_EQ\(contract::libvirtualdisplay_release_tag, "([^"]+)"\);', source)
         self.assertEqual(tags, [lock["tag"]])
@@ -45,9 +45,10 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
             for source in (windows_source, linux_source):
                 source.mkdir(parents=True, exist_ok=True)
                 (source / "CMakeLists.txt").touch()
-            uapi = linux_source / "linux/vibeshine-drm/vibeshine_drm_uapi.h"
-            uapi.parent.mkdir(parents=True)
-            uapi.touch()
+            for header in (linux_source / "linux/vibeshine-drm/vibeshine_drm_uapi.h",
+                           windows_source / "src/driver/include/virtual_display/driver/frame_transport_protocol.h"):
+                header.parent.mkdir(parents=True)
+                header.touch()
             script = checkout / "resolve.cmake"
             script.write_text(
                 "function(add_library)\nendfunction()\n"
@@ -69,9 +70,9 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
             script = Path(directory) / "contract.cmake"
             script.write_text(
                 f'include("{ROOT.as_posix()}/cmake/packaging/windows_virtual_display_contract.cmake")\n'
-                'if(NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY STREQUAL "Nonary/libvirtualdisplay" OR '
-                'NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_TAG STREQUAL "v1.6.5")\n'
-                '  message(FATAL_ERROR "Packaging contract does not consume audited v1.6.5")\n'
+                'if(NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY STREQUAL "uwx/libvirtualdisplay" OR '
+                'NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_TAG STREQUAL "v1.7.0")\n'
+                '  message(FATAL_ERROR "Packaging contract does not consume audited v1.7.0")\n'
                 'endif()\n')
             subprocess.run(["cmake", "-P", str(script)], check=True)
 

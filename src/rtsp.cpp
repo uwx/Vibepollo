@@ -45,6 +45,7 @@ extern "C" {
 #include "pyrowave_bandwidth.h"
 #if defined(_WIN32)
   #include "platform/windows/misc.h"
+  #include "platform/windows/rds/session_manager.h"
 #elif defined(__linux__)
   #include "platform/linux/routed_link.h"
 #endif
@@ -1014,16 +1015,21 @@ namespace rtsp_stream {
     // Caller holds the lifecycle gate, so startup either failed pending
     // admission or published its session before this check.
     void reconcile_abandoned_monitor_locked(const std::shared_ptr<launch_session_t> &pending) {
-      if (pending && pending->role == remote_session::role_e::monitor && !pending->client_uuid.empty() &&
-          !pending->monitor_stream_published) {
+      if (!pending || pending->client_uuid.empty() || pending->monitor_stream_published) return;
+      if (pending->role == remote_session::role_e::monitor) {
         remote_session::notify_monitor_transport_lost(pending->client_uuid, pending->role_generation);
       }
+#ifdef _WIN32
+      if (pending->role == remote_session::role_e::windows_session) {
+        platf::rds::transport_lost(pending->client_uuid, pending->role_generation);
+      }
+#endif
     }
 
     // Caller holds the lifecycle gate. Retire only the same unpublished
     // monitor launch whose start returned before control registration.
     void retire_failed_monitor_start_locked(const std::shared_ptr<launch_session_t> &expected) {
-      if (!expected || expected->role != remote_session::role_e::monitor) return;
+      if (!expected || !remote_session::outlives_stream(expected->role)) return;
       std::shared_ptr<launch_session_t> retired;
       bool pending_launches_remain = false;
       {
@@ -1057,7 +1063,7 @@ namespace rtsp_stream {
     // An expired launch may already have a startup worker. Queue its
     // reconciliation behind the lifecycle gate instead of racing startup.
     void reconcile_abandoned_monitor(const std::shared_ptr<launch_session_t> &pending) {
-      if (!pending || pending->role != remote_session::role_e::monitor || pending->client_uuid.empty()) return;
+      if (!pending || !remote_session::outlives_stream(pending->role) || pending->client_uuid.empty()) return;
       try {
         // Some expiry checks are called while the lifecycle gate is already
         // held. Dispatch the startup submission through the IO loop so its
@@ -2142,7 +2148,12 @@ namespace rtsp_stream {
     }
 
     // Tell the client about our supported features
-    ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
+    auto feature_flags = (uint32_t) platf::get_capabilities();
+    if (session->role == remote_session::role_e::windows_session) {
+      // Its session only has a keyboard and a mouse, so clients emulate a mouse instead.
+      feature_flags &= ~(uint32_t) platf::platform_caps::pen_touch;
+    }
+    ss << "a=x-ss-general.featureFlags:" << feature_flags << std::endl;
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
@@ -2813,7 +2824,7 @@ namespace rtsp_stream {
           // Cancellation can then find and synchronously join every started
           // session instead of racing the posted RTSP response callback.
           server->insert(stream_session, client_uuid, stream_session && stream_hdr_enabled);
-          if (session->role == remote_session::role_e::monitor) session->monitor_stream_published = true;
+          if (remote_session::outlives_stream(session->role)) session->monitor_stream_published = true;
         }
         if (failed_before_control_registration) server->retire_failed_monitor_start_locked(launch_session);
         // Ownership is published, so drop the gate before the local reference goes out of

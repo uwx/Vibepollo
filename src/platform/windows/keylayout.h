@@ -7,8 +7,36 @@
 // standard includes
 #include <array>
 #include <cstdint>
+#include <limits>
 
 namespace platf {
+  /**
+   * @brief Whether a virtual key's scancode carries the E0 prefix.
+   * @details https://docs.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#keystroke-message-flags
+   */
+  constexpr bool is_extended_vk(const std::uint16_t vk) {
+    switch (vk) {
+      case 0x5B: /* VK_LWIN */
+      case 0x5C: /* VK_RWIN */
+      case 0xA5: /* VK_RMENU */
+      case 0xA3: /* VK_RCONTROL */
+      case 0x2D: /* VK_INSERT */
+      case 0x2E: /* VK_DELETE */
+      case 0x24: /* VK_HOME */
+      case 0x23: /* VK_END */
+      case 0x21: /* VK_PRIOR */
+      case 0x22: /* VK_NEXT */
+      case 0x26: /* VK_UP */
+      case 0x28: /* VK_DOWN */
+      case 0x25: /* VK_LEFT */
+      case 0x27: /* VK_RIGHT */
+      case 0x6F: /* VK_DIVIDE */
+      case 0x5D: /* VK_APPS */
+        return true;
+      default:
+        return false;
+    }
+  }
   // Virtual Key to Scan Code mapping for the US English layout (00000409).
   // GameStream uses this as the canonical key layout for scancode conversion.
   constexpr std::array<std::uint8_t, std::numeric_limits<std::uint8_t>::max() + 1> VK_TO_SCANCODE_MAP {

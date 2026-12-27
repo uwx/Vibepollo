@@ -85,6 +85,7 @@ extern "C" {
   #include "platform/windows/ipc/misc_utils.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/present_timing.h"
+  #include "platform/windows/rds/session_manager.h"
   #include "platform/windows/virtual_display.h"
   #include "platform/windows/virtual_display_cleanup.h"
 #elif defined(__linux__)
@@ -4120,6 +4121,11 @@ namespace stream {
       } else if (session.remote_role == remote_session::role_e::input && !session.device_uuid.empty()) {
         nvhttp::notify_remote_input_transport_lost(session.device_uuid, session.remote_role_generation);
       }
+#ifdef _WIN32
+      if (session.remote_role == remote_session::role_e::windows_session) {
+        platf::rds::transport_lost(session.device_uuid, session.remote_role_generation);
+      }
+#endif
 
       auto lifecycle_teardown_reservation = util::fail_guard([&]() {
         if (teardown_reserved) {
@@ -4214,7 +4220,18 @@ namespace stream {
     }
 
     int start(session_t &session, const std::string &addr_string) {
-      session.input = input::alloc(session.mail, session.config.guide_button, session.config.gcpersist);
+      std::shared_ptr<input::sink_t> input_sink;
+#ifdef _WIN32
+      if (session.remote_role == remote_session::role_e::windows_session) {
+        input_sink = platf::rds::input_sink(session.config.monitor.capture_output.value_or(std::string {}));
+        if (!input_sink) {
+          // Without a sink the client's keyboard and mouse would control the console.
+          BOOST_LOG(error) << "The Windows Session ended before its stream started."sv;
+          return -1;
+        }
+      }
+#endif
+      session.input = input::alloc(session.mail, session.config.guide_button, session.config.gcpersist, std::move(input_sink));
       input::update_guide_button_permissions(session.input, session.permission);
 
       const auto &monitor = session.config.monitor;
@@ -4507,6 +4524,13 @@ namespace stream {
         session->config.monitor.capture_target_valid = [hold = session->exact_target_hold] { return remote_session::exact_target_still_valid(hold); };
       }
       if (session->exact_monitor_target && !session->exact_target_hold) return nullptr;
+#ifdef _WIN32
+      if (launch_session.role == remote_session::role_e::windows_session) {
+        session->config.monitor.capture_target_valid = [output = launch_session.remote_capture_output.value_or(std::string {})] {
+          return platf::rds::alive(output);
+        };
+      }
+#endif
 #if defined(_WIN32) || defined(__linux__)
       if (launch_session.role == remote_session::role_e::game) {
         const auto app = proc::proc.active_session_guard();
@@ -4549,7 +4573,7 @@ namespace stream {
           session->config.monitor.capture_output = capture_plan.output;
           break;
         case remote_session::capture_source_e::invalid:
-          throw std::runtime_error("Remote Monitor launch is missing its exact capture output");
+          throw std::runtime_error("Remote session launch is missing its exact capture output");
         case remote_session::capture_source_e::active_output:
           session->config.monitor.capture_source = video::capture_source_e::active_output;
           session->config.monitor.capture_output.reset();

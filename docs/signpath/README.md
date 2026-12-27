@@ -218,6 +218,7 @@ stripped in CI and never signed on the runner). The `msi-file-apollo` config is 
 | `virtualdisplay_probe.exe` | `Apollo\drivers\sunshine\` |
 | `VkLayer_sunshine_hdr.dll` | `Apollo\drivers\sunshine\vulkan-layer\` |
 | `VkLayer_sunshine_hdr_x86.dll` | `Apollo\drivers\sunshine\vulkan-layer\` |
+| `VibepolloRdsProvider.dll` | `Apollo\drivers\sunshine\rds\` |
 
 > The paths in the artifact-configuration XML must match the MSI's logical
 > directory layout. Confirm the exact in-MSI paths against a built MSI's File

@@ -2,7 +2,7 @@
 """Compile the production mouse/reset handlers with a deterministic input worker.
 
 Run directly with Python; no platform backend, Moonlight, or configured build is
-needed. --source can point at an older input.cpp to verify regression failures.
+needed. --source can point at another input.cpp to verify regression failures.
 """
 import argparse
 from pathlib import Path
@@ -94,7 +94,6 @@ using PNV_KEYBOARD_PACKET = keyboard_packet *;
 int apply_shortcut(short key) { return key == 0x70; }
 struct held_key_t { uint16_t host_key; uint8_t flags; uint8_t modifiers; };
 struct host_key_t { unsigned owners = 0; uint16_t key = 0; uint8_t flags = 0; };
-std::unordered_map<uint16_t, host_key_t> host_keys;
 namespace platf {
   using input_t = int;
   struct gamepad_state_t {
@@ -141,6 +140,23 @@ struct controller_t {
   void move_relative(std::array<int, 2>) {}
 } controller;
 auto mouse_controller = &controller;
+struct event_t {
+  int button; bool release;
+  bool operator==(const event_t &) const = default;
+};
+struct input_t;
+HOST_STATE
+static host_state_t console_state;
+auto &host_keys = console_state.keys;
+auto &mouse_press = console_state.mouse_press;
+auto &mouse_press_owner = console_state.mouse_press_owner;
+// Records what a stream sends to a desktop other than the console's.
+struct sink_t {
+  std::vector<event_t> keys, buttons;
+  void move_mouse(int, int) {}
+  void button_mouse(int button, bool release) { buttons.push_back({button, release}); }
+  void keyboard(uint16_t key, bool release, uint8_t) { keys.push_back({key, release}); }
+};
 struct input_t {
   enum { CTRL = 1, ALT = 2, SHIFT = 4, SHORTCUT = 7 };
   int shortcutFlags = 0;
@@ -165,18 +181,15 @@ struct input_t {
   bool mouse_left_button_delay = true;
   std::mutex input_queue_lock;
   std::list<int> input_queue;
+  std::shared_ptr<sink_t> sink;
+  host_state_t sink_state;
+  host_state_t &host() { return sink ? sink_state : console_state; }
 };
-std::array<std::uint8_t, BUTTON_X2 + 1> mouse_press {};
-std::array<input_t *, BUTTON_X2 + 1> mouse_press_owner {};
 worker_t::task_id_t key_press_repeat_id {};
 std::unordered_map<int, bool> key_press;
 int platf_input;
 int vk_from_kpid(int x) { return x; }
 int flags_from_kpid(int) { return 0; }
-struct event_t {
-  int button; bool release;
-  bool operator==(const event_t &) const = default;
-};
 std::vector<event_t> events;
 namespace platf {
   void button_mouse(int, int button, bool release) { events.push_back({button, release}); }
@@ -187,19 +200,14 @@ namespace platf {
 '''
 
 def production_prelude(source):
-    """Use the actual production tracking arrays, including their bounds."""
+    """Use the actual production tracking state, including its array bounds."""
     import re
-    prelude = PRELUDE
+    prelude = PRELUDE.replace('HOST_STATE', function(source, 'struct host_state_t {') + ';')
     if '  struct queued_input_packet_t {' in source:
         start = source.index('  struct queued_input_packet_t {')
         end = source.index('\n  struct input_t {', start)
         prelude = prelude.replace('struct input_t {', source[start:end] + '\nstruct input_t {')
         prelude = prelude.replace('  std::list<int> input_queue;', '  std::list<queued_input_packet_t> input_queue;\n  std::atomic_uint64_t guide_permission_state {1};\n  std::atomic_bool input_queue_task_scheduled {false};\n  int feedback_queue = 0;\n  bool persist_gamepads = false;')
-    for name in ('mouse_press', 'mouse_press_owner'):
-        pattern = rf'(?:static )?std::array<[^;]+> {name} {{}};'
-        declaration = re.search(pattern, source)
-        if declaration:
-            prelude = re.sub(pattern, declaration.group(), prelude)
     # Keep this fake backend constructor's value transfers identical to the
     # production constructor. Session selection is tested through the real
     # config resolver and allocation adapters in test_guide_session_config.py.
@@ -349,10 +357,12 @@ def main():
     args = parser.parse_args()
     source = args.source.read_text()
     handlers = '\n'.join(function(source, signature) for signature in (
+        'void send_keyboard(input_t &input,',
+        'void send_mouse_button(input_t &input,',
         'void passthrough(std::shared_ptr<input_t> &input, PNV_REL_MOUSE_MOVE_PACKET packet)',
         'void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)',
         'uint16_t host_keycode(uint16_t key)',
-        'void release_key(const held_key_t &key)',
+        'void release_key(input_t &input, const held_key_t &key)',
         'void free_gamepad(platf::input_t &platf_input, int id)',
         'void reset_gamepad(gamepad_t &gamepad)',
         'void reset(std::shared_ptr<input_t> &input)',

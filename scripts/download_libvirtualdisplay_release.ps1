@@ -33,7 +33,8 @@ function Assert-DisplayLock($Lock) {
     }
     foreach ($required in @('driver/SunshineVirtualDisplayDriver.inf','driver/SunshineVirtualDisplayDriver.dll',
         'driver/SunshineVirtualDisplayDriver.cat','driver/SunshineVirtualDisplayDriver.cer',
-        'tools/virtualdisplay_probe.exe','vulkan-layer/VkLayer_sunshine_hdr.dll','vulkan-layer/VkLayer_sunshine_hdr.json')) {
+        'tools/virtualdisplay_probe.exe','vulkan-layer/VkLayer_sunshine_hdr.dll','vulkan-layer/VkLayer_sunshine_hdr.json',
+        'provider/VibepolloRdsProvider.dll')) {
         if ($required -cnotin $names) { throw "Display lock omits $required." }
     }
 }

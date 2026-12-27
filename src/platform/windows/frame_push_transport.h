@@ -34,6 +34,9 @@ namespace platf::frame_push {
   class ConsumerResources: public vdd::FrameRingResources {
   public:
     virtual vdd::FrameRingRegisterRequest request() const = 0;
+    // The registration naming this ring's driver-side handles is about to be issued.
+    // From here the driver owns them, whatever the outcome.
+    virtual void registration_issued() {}
     virtual Access wait(std::uint32_t timeout_ms) = 0;
     virtual Access acquire(std::uint32_t slot, std::uint64_t key, std::uint32_t timeout_ms) = 0;
     virtual vdd::FrameSlotMetadata metadata(std::uint32_t slot) const = 0;

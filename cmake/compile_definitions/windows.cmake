@@ -313,6 +313,14 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/amf/amf_encoder.h"
         "${CMAKE_SOURCE_DIR}/src/amf/amf_d3d11.h"
         "${CMAKE_SOURCE_DIR}/src/amf/amf_d3d11.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/key_records.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/key_records.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/provider_input.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/provider_input.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/registration.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/registration.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/session_manager.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/rds/session_manager.h"
         ${NVPREFS_FILES})
 
 if(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE)
@@ -328,6 +336,8 @@ if(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE)
             "${CMAKE_SOURCE_DIR}/src/platform/windows/frame_push_d3d11.h"
             "${CMAKE_SOURCE_DIR}/src/platform/windows/display_frame_push.cpp"
             "${CMAKE_SOURCE_DIR}/src/platform/windows/display_frame_push.h"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_rds.cpp"
+            "${CMAKE_SOURCE_DIR}/src/platform/windows/display_rds.h"
             "${CMAKE_SOURCE_DIR}/src/platform/windows/frame_push_capture_policy.h")
 endif()
 

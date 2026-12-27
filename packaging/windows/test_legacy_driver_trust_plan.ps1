@@ -56,7 +56,7 @@ try {
         $dir = Join-Path $script:storeRoot "package-$number"
         New-Item -ItemType Directory -Path $dir | Out-Null
         switch ($Kind) {
-            'legacy' { $payload='sunshine'; $inf='SunshineVirtualDisplayDriver.inf'; $cat='SunshineVirtualDisplayDriver.cat' }
+            'legacy' { $inf='SunshineVirtualDisplayDriver.inf'; $cat='SunshineVirtualDisplayDriver.cat' }
             'sudo' { $payload='sudovda'; $inf='SudoVDA.inf'; $cat='SudoVDA.cat' }
             'unrelated' { $inf='machine.inf'; $cat='Microsoft.PowerShell.Archive.cat' }
             default { throw 'Unknown fixture package' }
@@ -67,7 +67,9 @@ try {
             '[Version]' | Set-Content -LiteralPath (Join-Path $dir $inf)
             Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/windows/fixtures/legacy-driver-trust/Microsoft.PowerShell.Archive.cat') -Destination $dir
         } else {
-            $source = Join-Path $RepositoryRoot "src_assets/windows/drivers/$payload"
+            # The shipped Sunshine driver has another publisher now; its last
+            # release by the legacy one is kept as a fixture.
+            $source = Join-Path $RepositoryRoot $(if ($Kind -eq 'legacy') { 'packaging/windows/fixtures/legacy-driver-trust' } else { "src_assets/windows/drivers/$payload" })
             Copy-Item -LiteralPath (Join-Path $source $inf), (Join-Path $source $cat) -Destination $dir
         }
         $published="oem$number.inf"
@@ -112,7 +114,7 @@ try {
 
     Reset-Fixture
     $null=Add-FixturePackage 'unrelated' $true
-    Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'src_assets/windows/drivers/sunshine/SunshineVirtualDisplayDriver.cat') -Destination (Join-Path $script:catRoot 'retained-independent-package.cat')
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'packaging/windows/fixtures/legacy-driver-trust/SunshineVirtualDisplayDriver.cat') -Destination (Join-Path $script:catRoot 'retained-independent-package.cat')
     $plan=Invoke-Plan
     Assert-That (($plan.Decisions | Where-Object Thumbprint -eq $legacy).Decision -eq 'Preserve') 'A registered legacy catalog outside product package paths must preserve shared trust'
 

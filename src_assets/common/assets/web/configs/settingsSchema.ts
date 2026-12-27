@@ -453,6 +453,11 @@ const remoteMonitorFields = (): SettingsField[] => [
     descriptionKey: 'ui.settings.fields.remote_monitor_terminate_on_first_request.description',
     platform: ['windows', 'linux'],
   }),
+  boolean('windows_session_enabled', {
+    labelKey: 'ui.settings.fields.windows_session_enabled.label',
+    descriptionKey: 'ui.settings.fields.windows_session_enabled.description',
+    platform: ['windows'],
+  }),
 ];
 
 const everydayPacingFields = (): SettingsField[] => [
@@ -1170,6 +1175,7 @@ export const settingsDefaults: Record<string, unknown> = {
   remote_monitor_disconnect_on_client_disconnect: false,
   remote_monitor_terminate_on_first_request: false,
   remote_monitor_confirm_app_replacement: true,
+  windows_session_enabled: false,
   dd_virtual_display_scale: 0,
   frame_limiter_enable: false,
   frame_limiter_provider: 'auto',

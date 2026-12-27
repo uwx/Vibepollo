@@ -29,7 +29,12 @@ prefix = r'''
 #include <cstdint>
 #include <memory>
 #include <vector>
-struct input_t { std::int32_t accumulated_vscroll_delta = 0, accumulated_hscroll_delta = 0; };
+struct sink_t {
+  std::vector<int> vertical, horizontal;
+  void scroll(int delta) { vertical.push_back(delta); }
+  void hscroll(int delta) { horizontal.push_back(delta); }
+};
+struct input_t { std::int32_t accumulated_vscroll_delta = 0, accumulated_hscroll_delta = 0; std::shared_ptr<sink_t> sink; };
 struct nv_scroll { int scrollAmt1; }; using PNV_SCROLL_PACKET = nv_scroll *;
 struct ss_scroll { int scrollAmount; }; using PSS_HSCROLL_PACKET = ss_scroll *;
 namespace config { struct { bool mouse = true, high_resolution_scrolling = true; } input; }
@@ -73,10 +78,17 @@ int main() {
   platf::vhf = false; config::input.high_resolution_scrolling = false;
   v.scrollAmt1 = 70; passthrough(first, &v);
   assert((platf::vertical == std::vector<int>{75, 120, 5, 120}));
+  // A stream with its own desktop never depends on the console's backend.
+  platf::vhf = true; config::input.high_resolution_scrolling = true;
+  auto remote = std::make_shared<input_t>(); remote->sink = std::make_shared<sink_t>();
+  v.scrollAmt1 = 30; passthrough(remote, &v); h.scrollAmount = -20; passthrough(remote, &h);
+  assert((remote->sink->vertical == std::vector<int>{30}));
+  assert((remote->sink->horizontal == std::vector<int>{-20}));
+  assert(platf::vertical.size() == 4 && platf::horizontal.size() == 1);
 }
 '''
 
-program = prefix + block('  void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet)') + '\n' + block('  void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet)') + '\n' + main
+program = prefix + block('  bool requires_full_scroll_ticks(const input_t &input)') + '\n' + block('  void passthrough(std::shared_ptr<input_t> &input, PNV_SCROLL_PACKET packet)') + '\n' + block('  void passthrough(std::shared_ptr<input_t> &input, PSS_HSCROLL_PACKET packet)') + '\n' + main
 with tempfile.TemporaryDirectory() as tmp:
     src = Path(tmp) / 'test.cpp'
     exe = Path(tmp) / 'test.exe'

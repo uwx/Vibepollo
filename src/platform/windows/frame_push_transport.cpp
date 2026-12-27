@@ -58,6 +58,7 @@ namespace platf::frame_push {
     }
     vdd::FrameRingReply reply {};
     std::size_t returned = 0; std::uint32_t error = 0;
+    resources->registration_issued();
     if (!transport_.exchange(vdd::kIoctlRegisterFrameRing, &request, sizeof(request), &reply, sizeof(reply),
                              returned, error, control_timeout_ms, resources)) {
       cancel_unacknowledged(resources, request);

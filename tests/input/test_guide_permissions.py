@@ -33,7 +33,7 @@ void passthrough(std::shared_ptr<input_t> &, PNV_REL_MOUSE_MOVE_PACKET) {}
 void passthrough(std::shared_ptr<input_t> &, PNV_MOUSE_BUTTON_PACKET) {}
 void passthrough(std::shared_ptr<input_t> &, PSS_CONTROLLER_ARRIVAL_PACKET) {}
 template<int N> void passthrough(std::shared_ptr<input_t> &, unused_packet<N> *) {}
-void passthrough(PNV_UNICODE_PACKET) {}
+void passthrough(std::shared_ptr<input_t> &, PNV_UNICODE_PACKET) {}
 namespace input {
   using input_t = ::input_t;
   using ::update_guide_button_permissions;

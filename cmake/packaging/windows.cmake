@@ -171,9 +171,17 @@ foreach(_sunshine_vulkan_relative_file IN LISTS SUNSHINE_VDD_VULKAN_LAYER_FILES)
         "${SUNSHINE_VIRTUAL_DISPLAY_DRIVER_SOURCE_DIR}/${_sunshine_vulkan_relative_file}")
 endforeach()
 unset(_sunshine_vulkan_relative_file)
+
+set(SUNSHINE_RDS_PROVIDER_FILES "")
+foreach(_sunshine_rds_relative_file IN LISTS SUNSHINE_VDD_RDS_PROVIDER_FILES)
+    list(APPEND SUNSHINE_RDS_PROVIDER_FILES
+        "${SUNSHINE_VIRTUAL_DISPLAY_DRIVER_SOURCE_DIR}/${_sunshine_rds_relative_file}")
+endforeach()
+unset(_sunshine_rds_relative_file)
 set(SUNSHINE_VIRTUAL_DISPLAY_PACKAGE_FILES
     ${SUNSHINE_VIRTUAL_DISPLAY_DRIVER_FILES}
     ${SUNSHINE_VIRTUAL_DISPLAY_VULKAN_LAYER_FILES}
+    ${SUNSHINE_RDS_PROVIDER_FILES}
 )
 foreach(_sunshine_driver_optional_name IN LISTS SUNSHINE_VDD_DRIVER_OPTIONAL_FILES)
     set(_sunshine_driver_optional_file
@@ -265,6 +273,9 @@ install(FILES ${SUNSHINE_VIRTUAL_DISPLAY_DRIVER_FILES}
         COMPONENT virtual_display_driver)
 install(FILES ${SUNSHINE_VIRTUAL_DISPLAY_VULKAN_LAYER_FILES}
         DESTINATION "${SUNSHINE_VDD_VULKAN_LAYER_DESTINATION}"
+        COMPONENT virtual_display_driver)
+install(FILES ${SUNSHINE_RDS_PROVIDER_FILES}
+        DESTINATION "${SUNSHINE_VDD_RDS_PROVIDER_DESTINATION}"
         COMPONENT virtual_display_driver)
 
 # Drivers (Vibepollo VHF virtual gamepad)

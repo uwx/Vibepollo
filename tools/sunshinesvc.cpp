@@ -22,11 +22,13 @@ SERVICE_STATUS_HANDLE service_status_handle;
 SERVICE_STATUS service_status;
 HANDLE stop_event;
 HANDLE session_change_event;
+HANDLE windows_session_event;
 
 constexpr auto SERVICE_NAME = "ApolloService";
 constexpr DWORD FAST_EXIT_WINDOW_MS = 60 * 1000;
 constexpr DWORD CRASH_LOOP_RESTART_DELAY_MS = 30 * 1000;
 constexpr DWORD CRASH_LOOP_FAST_EXIT_THRESHOLD = 3;
+constexpr DWORD DEFERRED_RESTART_POLL_MS = 1000;
 
 DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, LPVOID lpContext) {
   switch (dwControl) {
@@ -57,6 +59,26 @@ DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, L
     default:
       return ERROR_CALL_NOT_IMPLEMENTED;
   }
+}
+
+// Signaled by Sunshine.exe while a client is connected to a Windows Session. Only SYSTEM may use it.
+HANDLE CreateWindowsSessionEvent() {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr)) {
+    return nullptr;
+  }
+  SECURITY_ATTRIBUTES attributes {sizeof(attributes), descriptor, FALSE};
+  HANDLE event = CreateEventW(&attributes, TRUE, FALSE, platf::service_launch::windows_session_active_event);
+  const DWORD error = GetLastError();
+  LocalFree(descriptor);
+  if (event != nullptr && error == ERROR_ALREADY_EXISTS) {
+    // The supplied DACL is ignored for an existing named object; do not trust it.
+    CloseHandle(event);
+    SetLastError(ERROR_ALREADY_EXISTS);
+    return nullptr;
+  }
+  if (event == nullptr) SetLastError(error);
+  return event;
 }
 
 HANDLE CreateJobObjectForChildProcess() {
@@ -411,6 +433,13 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     return;
   }
 
+  // A pre-existing or inaccessible event cannot safely protect a takeover.
+  windows_session_event = CreateWindowsSessionEvent();
+  if (windows_session_event == nullptr) {
+    ReportServiceStopped(GetLastError());
+    return;
+  }
+
   auto log_file_handle = OpenLogFileHandle();
   const bool have_log_handle = log_file_handle != INVALID_HANDLE_VALUE;
 
@@ -470,6 +499,11 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     // Start Sunshine.exe inside our job object
     UpdateProcThreadAttribute(startup_info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job_handle, sizeof(job_handle), nullptr, nullptr);
 
+    // A previous Sunshine.exe may have died with the event set
+    if (windows_session_event != nullptr) {
+      ResetEvent(windows_session_event);
+    }
+
     PROCESS_INFORMATION process_info;
     if (!CreateProcessAsUserW(console_token, L"Sunshine.exe", nullptr, nullptr, nullptr, have_log_handle, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, (LPSTARTUPINFOW) &startup_info, &process_info)) {
       CloseHandle(console_token);
@@ -479,14 +513,24 @@ VOID WINAPI ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
 
     bool still_running = true;
     bool self_exit = false;
+    bool restart_deferred = false;
     const auto process_start_tick = GetTickCount64();
     do {
       // Wait for the stop event to be set, Sunshine.exe to terminate, or the console session to change
       const HANDLE wait_objects[] = {stop_event, process_info.hProcess, session_change_event};
-      switch (WaitForMultipleObjects(_countof(wait_objects), wait_objects, FALSE, INFINITE)) {
+      switch (WaitForMultipleObjects(_countof(wait_objects), wait_objects, FALSE, restart_deferred ? DEFERRED_RESTART_POLL_MS : INFINITE)) {
+        case WAIT_TIMEOUT:
         case WAIT_OBJECT_0 + 2:
           if (WTSGetActiveConsoleSessionId() == console_session_id) {
             // The active console session didn't actually change. Let Sunshine keep running.
+            restart_deferred = false;
+            still_running = true;
+            continue;
+          }
+          if (windows_session_event != nullptr && WaitForSingleObject(windows_session_event, 0) == WAIT_OBJECT_0) {
+            // A client that signs in to a Windows Session as the console user takes the user's
+            // session away from the console. Restarting now would end that client's stream.
+            restart_deferred = true;
             still_running = true;
             continue;
           }

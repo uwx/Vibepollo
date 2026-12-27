@@ -859,28 +859,8 @@ namespace platf {
       ki.wVk = modcode;
     }
 
-    // https://docs.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#keystroke-message-flags
-    switch (modcode) {
-      case VK_LWIN:
-      case VK_RWIN:
-      case VK_RMENU:
-      case VK_RCONTROL:
-      case VK_INSERT:
-      case VK_DELETE:
-      case VK_HOME:
-      case VK_END:
-      case VK_PRIOR:
-      case VK_NEXT:
-      case VK_UP:
-      case VK_DOWN:
-      case VK_LEFT:
-      case VK_RIGHT:
-      case VK_DIVIDE:
-      case VK_APPS:
-        ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
-        break;
-      default:
-        break;
+    if (is_extended_vk(modcode)) {
+      ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     }
 
     if (release) {

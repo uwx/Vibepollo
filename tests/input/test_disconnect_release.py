@@ -135,6 +135,27 @@ int main(int argc, char **argv) {
     key(a, 0x41); key(b, 0x41); disconnect(a);
     expect({{0x41, false, 0}});
     disconnect(b); expect({{0x41, false, 0}, {0x41, true, 0}});
+  } else if (test == "sink_stream_is_isolated_from_console") {
+    // The same key and button are held on two different desktops at once.
+    b->sink = std::make_shared<sink_t>();
+    const auto sent = b->sink;
+    key(a, 0x57); key(b, 0x57); button(a, BUTTON_RIGHT); button(b, BUTTON_RIGHT);
+    expect({{0x57, false, 0}});
+    assert((sent->keys == std::vector<event_t> {{0x57, false}}));
+    assert((sent->buttons == std::vector<event_t> {{BUTTON_RIGHT, false}}));
+    key(a, 0x57, true); expect({{0x57, false, 0}, {0x57, true, 0}});
+    assert(sent->keys.size() == 1);
+    key(b, 0x57, true); key(b, 0x41); disconnect(b);
+    assert((sent->keys == std::vector<event_t> {{0x57, false}, {0x57, true}, {0x41, false}, {0x41, true}}));
+    assert((sent->buttons == std::vector<event_t> {{BUTTON_RIGHT, false}, {BUTTON_RIGHT, true}}));
+    assert(events.size() == 1);
+    disconnect(a);
+    assert(events.size() == 2 && platf::keyboard_events.size() == 2);
+  } else if (test == "sink_stream_keeps_console_shortcuts") {
+    b->sink = std::make_shared<sink_t>();
+    key(b, VKEY_LSHIFT); key(b, VKEY_LCONTROL); key(b, VKEY_LMENU); key(b, 0x70);
+    assert(b->sink->keys.size() == 4 && b->sink->keys.back().button == 0x70);
+    disconnect(b); expect({});
   } else if (test == "foreign_key_up") {
     key(a, 0x41); key(b, 0x41, true); disconnect(b);
     expect({{0x41, false, 0}});
@@ -579,8 +600,11 @@ def main():
         'bool is_modifier(uint16_t keyCode)',
         'uint16_t host_keycode(uint16_t key)',
         'void refresh_shortcut_flags(input_t &input)',
-        'void release_key(const held_key_t &key)',
-        'void send_key_and_modifiers(const held_key_t &key, int shortcut_flags)',
+        'void send_keyboard(input_t &input,',
+        'void send_mouse_button(input_t &input,',
+        'bool uses_native_key_repeat(const input_t &input,',
+        'void release_key(input_t &input, const held_key_t &key)',
+        'void send_key_and_modifiers(input_t &input, const held_key_t &key)',
         'void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code)',
         'void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet',
         'void passthrough(std::shared_ptr<input_t> &input, PNV_MOUSE_BUTTON_PACKET packet)',

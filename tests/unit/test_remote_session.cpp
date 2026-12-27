@@ -109,6 +109,65 @@ TEST(RemoteSession, CatalogueProjectionMatchesCallerOwnershipMatrix) {
   EXPECT_EQ(game_owner_monitor.catalogue[1].id, remote_session::disconnect_monitor_id);
 }
 
+TEST(RemoteSession, WindowsSessionTileFollowsTheSettingInEveryCatalogue) {
+  const auto tile = [](const remote_session::projection_t &projection) {
+    return std::find_if(projection.catalogue.begin(), projection.catalogue.end(), [](const auto &app) {
+      return remote_session::identify(app.id, app.uuid) == remote_session::control_e::windows_session;
+    });
+  };
+  struct scenario_t {
+    std::string client;
+    remote_session::game_t game;
+    remote_session::owner_t owner;
+    bool remote_active;
+    std::int32_t id;
+  };
+  const std::vector<scenario_t> scenarios {
+    {"other", {}, {}, false, remote_session::windows_session_id},
+    {"owner", game(), {}, false, remote_session::windows_session_id},
+    {"other", game(), {}, false, remote_session::secondary_windows_session_id},
+    {"other", {}, {.role = remote_session::role_e::windows_session}, true, remote_session::windows_session_id},
+  };
+  for (const auto &scenario : scenarios) {
+    auto client = caller(scenario.client);
+    const auto disabled = remote_session::project(client, scenario.game, scenario.owner, {}, scenario.remote_active);
+    EXPECT_EQ(tile(disabled), disabled.catalogue.end());
+
+    client.windows_session_enabled = true;
+    const auto enabled = remote_session::project(client, scenario.game, scenario.owner, {}, scenario.remote_active);
+    ASSERT_NE(tile(enabled), enabled.catalogue.end());
+    EXPECT_EQ(tile(enabled)->id, scenario.id);
+    EXPECT_EQ(enabled.catalogue.size(), disabled.catalogue.size() + 1);
+  }
+}
+
+TEST(RemoteSession, WindowsSessionIdentityAndDispatch) {
+  const auto control = remote_session::control_e::windows_session;
+  const auto app = remote_session::synthetic(control);
+  EXPECT_EQ(app.title, "Windows Session");
+  EXPECT_EQ(remote_session::identify(app.id), control);
+  EXPECT_EQ(remote_session::identify(0, app.uuid), control);
+  EXPECT_EQ(remote_session::identify(remote_session::secondary_windows_session_id), control);
+  EXPECT_TRUE(remote_session::reserved_name("windows session"));
+  EXPECT_EQ(remote_session::synthetic_artwork_filename(control), "windows-session.png");
+
+  const auto fresh = remote_session::dispatch(caller("client"), {}, {}, control);
+  EXPECT_TRUE(fresh.allowed);
+  EXPECT_FALSE(fresh.resume);
+  const auto again = remote_session::dispatch(caller("client"), {}, {.role = remote_session::role_e::windows_session}, control);
+  EXPECT_TRUE(again.allowed);
+  EXPECT_TRUE(again.resume);
+  EXPECT_EQ(again.resume_role, remote_session::role_e::windows_session);
+  EXPECT_FALSE(remote_session::dispatch(caller("client"), {}, {.role = remote_session::role_e::monitor}, control).allowed);
+  EXPECT_FALSE(remote_session::dispatch(caller("client", true, false), {}, {}, control).allowed);
+
+  // Capturing anything but the assigned display would show the console.
+  EXPECT_EQ(remote_session::capture_plan(remote_session::role_e::windows_session).source, remote_session::capture_source_e::invalid);
+  const auto plan = remote_session::capture_plan(remote_session::role_e::windows_session, "rds:client");
+  EXPECT_EQ(plan.source, remote_session::capture_source_e::exact_output);
+  EXPECT_EQ(plan.output, "rds:client");
+}
+
 TEST(RemoteSession, InputTileSurvivesTeardownForBothGameOwnersAndSecondaryClients) {
   for (const auto &uuid : {"owner", "secondary"}) {
     for (const bool game_running : {false, true}) {

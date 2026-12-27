@@ -3,6 +3,7 @@
 #include "display_vram.h"
 #include "frame_push_d3d11.h"
 #include "frame_push_windows_io.h"
+#include "virtual_display.h"
 
 #include <atomic>
 #include <chrono>
@@ -10,7 +11,7 @@
 #include <optional>
 
 namespace platf::dxgi {
-  class display_frame_push_vram_t final: public display_vram_t {
+  class display_frame_push_vram_t: public display_vram_t {
   public:
     ~display_frame_push_vram_t() override;
     int init(const ::video::config_t &config, const std::string &display_name,
@@ -24,6 +25,12 @@ namespace platf::dxgi {
                        std::chrono::milliseconds timeout,
                        bool cursor_visible) override;
     capture_e release_snapshot() override;
+
+    // Registers a consumer ring for a display whose capture device is already
+    // initialized, and waits for its first frame.
+    int open_ring(const VDISPLAY::FramePushTarget &target);
+    // Called when no new frame arrived; `idle` is the time since the last one.
+    virtual capture_e on_idle(std::chrono::milliseconds idle);
 
   private:
     void stop_session();

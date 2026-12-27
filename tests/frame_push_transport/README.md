@@ -4,13 +4,14 @@ This standalone target compiles the production portable host session, bounded
 transaction state machine, and actual libvirtualdisplay registration server.
 It does not open a control device or enable a capture backend. The Windows
 application has a separate `SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE` build option,
-which defaults off. With the option enabled, the explicit `capture = idd-push`
+which defaults on for Windows. With the option enabled, the explicit `capture = idd-push`
 selector probes only a Sunshine virtual-display target, validates its active
 mode and adapter, allocates a bounded ring, and requires the driver's
 keyed-mutex-ring capability with four slots. The selector returns the native
 capture adapter only after live registration succeeds; any failed prerequisite
 takes the WGC fallback. The driver reports frame-ring capability only when its
-matching experimental producer option is enabled.
+matching producer option is enabled. Windows Session capture uses the same ring
+without a fallback, because no other backend can see another session's display.
 
 Supply an exact libvirtualdisplay checkout containing the prior #626 prerequisite
 and this candidate, plus local googletest sources. No network fetch is performed.

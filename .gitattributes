@@ -3,3 +3,6 @@ Dockerfile text eol=lf
 *.dockerfile text eol=lf
 *flatpak-lint-*.json text eol=lf
 *.sh text eol=lf
+
+# the signed driver catalog covers this file with its CRLF line endings
+src_assets/windows/drivers/sunshine/SunshineVirtualDisplayDriver.inf text eol=crlf

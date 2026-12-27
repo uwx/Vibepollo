@@ -1,11 +1,18 @@
 include_guard(GLOBAL)
 
-# Keep the host capture path and VDD producer as one explicit, default-off
-# opt-in. This file is included before libvirtualdisplay is added, so the
-# driver's CMake option receives the same decision for this build.
+# Keep the host capture path and VDD producer as one decision. This file is
+# included before libvirtualdisplay is added, so the driver's CMake option
+# receives the same value. Windows Session streams have no other way to see
+# their desktop; for console displays the path stays behind capture = idd-push.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set(_frame_push_default ON)
+else()
+    set(_frame_push_default OFF)
+endif()
 option(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE
-        "Compile the experimental frame-push capture path (default off)"
-        OFF)
+        "Compile the frame-push capture path"
+        ${_frame_push_default})
+unset(_frame_push_default)
 
 set(SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR "" CACHE PATH "Path to libvirtualdisplay source")
 # Windows must track the reviewed producer of its prebuilt driver. Linux
@@ -30,7 +37,7 @@ if(NOT SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR OR
 endif()
 
 if(SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE)
-    if(NOT WIN32)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows")
         message(FATAL_ERROR "SUNSHINE_ENABLE_FRAME_PUSH_CAPTURE requires a Windows target.")
     endif()
     if(NOT EXISTS "${SUNSHINE_LIBVIRTUALDISPLAY_SOURCE_DIR}/src/driver/include/virtual_display/driver/frame_transport_protocol.h")

@@ -34,26 +34,34 @@ namespace platf::dxgi {
     if (display_base_t::init(config, display_name, true, required_adapter_luid, true) != 0) return -1;
 
     const auto target = VDISPLAY::frame_push_target_for_output(display_name);
-    if (!target || !target->lease_id || !target->display_id || !target->display_generation ||
-        !target->width || !target->height || target->control_device_path.empty()) {
+    if (!target) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: no owner-authenticated live target was returned.";
       return -1;
     }
+    return open_ring(*target);
+  }
+
+  int display_frame_push_vram_t::open_ring(const VDISPLAY::FramePushTarget &target) {
+    if (!target.driver_process_id || !target.lease_id || !target.display_id || !target.display_generation ||
+        !target.width || !target.height || target.control_device_path.empty()) {
+      BOOST_LOG(debug) << "Frame-push initialization rejected: the driver returned an incomplete target.";
+      return -1;
+    }
     if (!frame_push::policy::target_matches_capture_output(
-          target->width, target->height, target->adapter_luid_low_part, target->adapter_luid_high_part,
+          target.width, target.height, target.adapter_luid_low_part, target.adapter_luid_high_part,
           static_cast<std::uint32_t>(width_before_rotation), static_cast<std::uint32_t>(height_before_rotation),
           captured_adapter_luid.LowPart, captured_adapter_luid.HighPart)) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: active IddCx target does not match the selected DXGI output mode/adapter.";
       return -1;
     }
     if (!frame_push::policy::supports_capture_color_mode(
-          target->format, target->color_space, captured_hdr_state_valid,
+          target.format, target.color_space, captured_hdr_state_valid,
           static_cast<std::uint32_t>(captured_color_desc.ColorSpace))) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: only verified SDR P709 capture is currently supported.";
       return -1;
     }
 
-    capture_format = dxgi_format(target->format);
+    capture_format = dxgi_format(target.format);
     Microsoft::WRL::ComPtr<ID3D11Device1> device1;
     if (!device || FAILED(device->QueryInterface(IID_PPV_ARGS(&device1))) || !device_ctx ||
         device_ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
@@ -62,22 +70,22 @@ namespace platf::dxgi {
     }
 
     frame_push::vdd::FrameRingRegisterRequest request {};
-    request.lease_id = target->lease_id;
-    request.display_id = target->display_id;
-    request.display_generation = target->display_generation;
-    request.owner_capability.bytes = target->owner_capability;
-    request.adapter_luid = {target->adapter_luid_low_part, target->adapter_luid_high_part};
-    request.width = target->width;
-    request.height = target->height;
-    request.format = target->format;
-    request.color_space = target->color_space;
+    request.lease_id = target.lease_id;
+    request.display_id = target.display_id;
+    request.display_generation = target.display_generation;
+    request.owner_capability.bytes = target.owner_capability;
+    request.adapter_luid = {target.adapter_luid_low_part, target.adapter_luid_high_part};
+    request.width = target.width;
+    request.height = target.height;
+    request.format = target.format;
+    request.color_space = target.color_space;
 
-    auto resources = frame_push::create_d3d11_consumer_ring(device1.Get(), device_ctx.get(), request);
+    auto resources = frame_push::create_d3d11_consumer_ring(device1.Get(), device_ctx.get(), request, target.driver_process_id);
     if (!resources) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: failed to allocate a matching four-slot consumer ring.";
       return -1;
     }
-    io_ = frame_push::open_frame_push_windows_io(target->control_device_path);
+    io_ = frame_push::open_frame_push_windows_io(target.control_device_path);
     if (!io_) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: unable to open the selected driver control endpoint.";
       return -1;
@@ -86,23 +94,31 @@ namespace platf::dxgi {
     session_ = std::make_unique<frame_push::Session>(*transport_);
     const auto status = session_->start(std::move(resources));
     if (status != frame_push::Status::Ready) {
-      BOOST_LOG(debug) << "Frame-push registration did not become ready (status=" << static_cast<int>(status) << "); using WGC fallback.";
+      BOOST_LOG(debug) << "Frame-push registration did not become ready (status=" << static_cast<int>(status) << ").";
       stop_session();
       return -1;
     }
     auto first_frame = frame_push::wait_for_first_frame(*session_, 2000);
     if (first_frame.status != frame_push::Status::Ready || !first_frame.pixels) {
       BOOST_LOG(debug) << "Frame-push producer did not deliver a valid first frame (status="
-                       << static_cast<int>(first_frame.status) << "); using WGC fallback.";
+                       << static_cast<int>(first_frame.status) << ").";
       stop_session();
       return -1;
     }
     first_frame_ = std::move(first_frame);
     last_frame_at_ = std::chrono::steady_clock::now();
-    BOOST_LOG(info) << "Frame-push capture adapter bound to display " << target->display_id
-                    << " generation " << target->display_generation << " on "
-                    << target->width << 'x' << target->height << '.';
+    BOOST_LOG(info) << "Frame-push capture adapter bound to display " << target.display_id
+                    << " generation " << target.display_generation << " on "
+                    << target.width << 'x' << target.height << '.';
     return 0;
+  }
+
+  capture_e display_frame_push_vram_t::on_idle(const std::chrono::milliseconds idle) {
+    if (frame_push::policy::producer_stalled(idle)) {
+      BOOST_LOG(warning) << "Frame-push producer stopped publishing; restarting capture through the selector.";
+      return capture_e::reinit;
+    }
+    return capture_e::timeout;
   }
 
   void display_frame_push_vram_t::request_capture_stop() noexcept {
@@ -141,15 +157,13 @@ namespace platf::dxgi {
     switch (frame.status) {
       case frame_push::Status::Timeout:
       case frame_push::Status::NoFrame:
-        if (last_frame_at_ != std::chrono::steady_clock::time_point {} &&
-            frame_push::policy::producer_stalled(std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::steady_clock::now() - last_frame_at_
-            ))) {
-          BOOST_LOG(warning) << "Frame-push producer stopped publishing; restarting capture through the selector.";
-          stop_session();
-          return capture_e::reinit;
+        {
+          const auto result = on_idle(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - last_frame_at_
+          ));
+          if (result == capture_e::reinit) stop_session();
+          return result;
         }
-        return capture_e::timeout;
       case frame_push::Status::Stopped:
         return capture_e::interrupted;
       case frame_push::Status::DeviceLost:

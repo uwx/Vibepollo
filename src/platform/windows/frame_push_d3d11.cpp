@@ -15,9 +15,16 @@ namespace platf::frame_push {
     class D3D11ConsumerRing final: public ConsumerResources {
     public:
       ~D3D11ConsumerRing() override {
+        if (driver_process_) {
+          for (const auto handle: driver_handles_) {
+            if (handle) DuplicateHandle(driver_process_, handle, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE);
+          }
+          CloseHandle(driver_process_);
+        }
         if (mapping_) UnmapViewOfFile(mapping_);
         for (const auto handle: handles_) if (handle) CloseHandle(handle);
       }
+      void registration_issued() override { driver_handles_ = {}; }
       vdd::FrameRingRegisterRequest request() const override { return request_; }
       Access wait(std::uint32_t timeout_ms) override {
         const auto result = WaitForSingleObject(handles_[5], (std::min)(timeout_ms, 100u));
@@ -54,8 +61,9 @@ namespace platf::frame_push {
         MemoryBarrier();
         return slot < vdd::kFrameRingSlotCount && mutexes_[slot]->ReleaseSync(key) == S_OK;
       }
-      bool initialize(ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target) {
-        if (!device || !context || !target.lease_id || !target.display_id || !target.display_generation ||
+      bool initialize(ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target,
+                      const std::uint32_t driver_process_id) {
+        if (!device || !context || !driver_process_id || !target.lease_id || !target.display_id || !target.display_generation ||
             !target.width || target.width > 16384 || !target.height || target.height > 16384 ||
             !((target.format == 87 && target.color_space == 0) || (target.format == 10 && target.color_space == 1))) return false;
         Microsoft::WRL::ComPtr<ID3D11Device> context_device;
@@ -84,7 +92,6 @@ namespace platf::frame_push {
               FAILED(textures_[i].As(&mutexes_[i])) || FAILED(textures_[i].As(&resource)) ||
               FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
                                                    nullptr, &handles_[i]))) return false;
-          target.texture_handles[i] = reinterpret_cast<std::uintptr_t>(handles_[i]);
         }
         desc.MiscFlags = 0;
         for (auto &texture: private_textures_) {
@@ -100,8 +107,17 @@ namespace platf::frame_push {
         std::memcpy(mapping_, &header, sizeof(header));
         handles_[5] = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!handles_[5]) return false;
-        target.metadata_handle = reinterpret_cast<std::uintptr_t>(handles_[4]);
-        target.event_handle = reinterpret_cast<std::uintptr_t>(handles_[5]);
+        driver_process_ = OpenProcess(PROCESS_DUP_HANDLE, FALSE, driver_process_id);
+        if (!driver_process_) return false;
+        for (std::size_t i = 0; i < handles_.size(); ++i) {
+          if (!DuplicateHandle(GetCurrentProcess(), handles_[i], driver_process_, &driver_handles_[i], 0, FALSE,
+                               DUPLICATE_SAME_ACCESS)) return false;
+        }
+        for (std::size_t i = 0; i < vdd::kFrameRingSlotCount; ++i) {
+          target.texture_handles[i] = reinterpret_cast<std::uintptr_t>(driver_handles_[i]);
+        }
+        target.metadata_handle = reinterpret_cast<std::uintptr_t>(driver_handles_[4]);
+        target.event_handle = reinterpret_cast<std::uintptr_t>(driver_handles_[5]);
         request_ = target;
         return vdd::valid_frame_ring_request(request_);
       }
@@ -114,13 +130,16 @@ namespace platf::frame_push {
       std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 2> private_textures_;
       std::array<std::weak_ptr<D3D11PrivateFrame>, 2> private_frames_;
       std::array<HANDLE, 6> handles_ {};
+      HANDLE driver_process_ {};
+      std::array<HANDLE, 6> driver_handles_ {}; // values in driver_process_, until registration
       vdd::FrameRingMetadata *mapping_ {};
     };
   }
   std::shared_ptr<ConsumerResources> create_d3d11_consumer_ring(
-    ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target) {
+    ID3D11Device1 *device, ID3D11DeviceContext *context, vdd::FrameRingRegisterRequest target,
+    const std::uint32_t driver_process_id) {
     auto ring = std::make_shared<D3D11ConsumerRing>();
-    return ring->initialize(device, context, target) ? ring : nullptr;
+    return ring->initialize(device, context, target, driver_process_id) ? ring : nullptr;
   }
 }
 #endif

@@ -100,6 +100,10 @@
              min-matches="1" max-matches="1">
       <authenticode-sign/>
     </pe-file>
+    <pe-file path="Apollo/drivers/sunshine/rds/VibepolloRdsProvider.dll"
+             min-matches="1" max-matches="1">
+      <authenticode-sign/>
+    </pe-file>
 
     <!--
       Vibepollo VHF gamepad driver. Present only when the installer is built

@@ -583,7 +583,7 @@ jobs:
           $releaseVersion = $displayLock.tag.TrimStart('v')
           $downloadDir = Join-Path $PWD "libvirtualdisplay-$releaseVersion-windows-x64"
           .\scripts\download_libvirtualdisplay_release.ps1 `
-            -Repository Nonary/libvirtualdisplay `
+            -Repository uwx/libvirtualdisplay `
             -Tag $displayLock.tag `
             -OutDir $downloadDir `
             -LockPath .\third-party\libvirtualdisplay-release\windows-x64.json `
@@ -1673,7 +1673,7 @@ jobs:
             'sunshinesvc.exe','dxgi-info.exe','audio-info.exe',
             'playnite-launcher.exe','sunshine_wgc_capture.exe','sunshine_display_helper.exe',
             'vibepollo_dualsense_haptics.exe','vibepollo_dualsense_audio.dll',
-            'virtualdisplay_probe.exe','VkLayer_sunshine_hdr.dll','VkLayer_sunshine_hdr_x86.dll','VibepolloPlaynite.dll'
+            'virtualdisplay_probe.exe','VkLayer_sunshine_hdr.dll','VkLayer_sunshine_hdr_x86.dll','VibepolloRdsProvider.dll','VibepolloPlaynite.dll'
           )
           $optionalFirstParty = @('vibeshine_truehdr.dll')
           $vendorSkip = @(
