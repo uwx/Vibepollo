@@ -18,9 +18,8 @@ namespace platf::frame_push {
         if (device_ != INVALID_HANDLE_VALUE) CloseHandle(device_);
         if (io_) CloseThreadpoolIo(io_);
       }
-      bool open(const std::wstring &path) {
-        device_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                              nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+      bool adopt(const HANDLE device) {
+        device_ = device ? device : INVALID_HANDLE_VALUE;
         if (device_ == INVALID_HANDLE_VALUE) return false;
         io_ = CreateThreadpoolIo(device_, completed, this, nullptr);
         return io_ != nullptr;
@@ -80,8 +79,13 @@ namespace platf::frame_push {
     };
   }
   std::shared_ptr<AsyncIo> open_frame_push_windows_io(const std::wstring &device_path) {
+    return adopt_frame_push_windows_io(CreateFileW(device_path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                                   FILE_FLAG_OVERLAPPED, nullptr));
+  }
+  std::shared_ptr<AsyncIo> adopt_frame_push_windows_io(void *device) {
     auto io = std::make_shared<WindowsIo>();
-    return io->open(device_path) ? io : nullptr;
+    return io->adopt(device) ? io : nullptr;
   }
 }
 #endif

@@ -35,6 +35,9 @@ namespace VDISPLAY {
     std::int32_t adapter_luid_high_part {};
     std::array<std::uint8_t, 32> owner_capability {};
     std::wstring control_device_path {};
+    // Returns a new handle to the control device, owned by the caller, or null. Set for displays
+    // whose device this process may not open by path.
+    std::function<void *()> open_control_device {};
   };
   std::optional<FramePushTarget> frame_push_target_for_output(const std::string &output_identifier);
 

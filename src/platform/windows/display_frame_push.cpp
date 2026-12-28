@@ -43,7 +43,7 @@ namespace platf::dxgi {
 
   int display_frame_push_vram_t::open_ring(const VDISPLAY::FramePushTarget &target) {
     if (!target.driver_process_id || !target.lease_id || !target.display_id || !target.display_generation ||
-        !target.width || !target.height || target.control_device_path.empty()) {
+        !target.width || !target.height || (target.control_device_path.empty() && !target.open_control_device)) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: the driver returned an incomplete target.";
       return -1;
     }
@@ -85,7 +85,8 @@ namespace platf::dxgi {
       BOOST_LOG(debug) << "Frame-push initialization rejected: failed to allocate a matching four-slot consumer ring.";
       return -1;
     }
-    io_ = frame_push::open_frame_push_windows_io(target.control_device_path);
+    io_ = target.open_control_device ? frame_push::adopt_frame_push_windows_io(target.open_control_device()) :
+                                       frame_push::open_frame_push_windows_io(target.control_device_path);
     if (!io_) {
       BOOST_LOG(debug) << "Frame-push initialization rejected: unable to open the selected driver control endpoint.";
       return -1;

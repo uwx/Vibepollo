@@ -45,6 +45,7 @@ namespace platf::rds {
   namespace {
     constexpr auto activation_timeout = 20s;
     constexpr auto device_timeout = 15s;
+    constexpr auto device_reply_timeout = 3s;
     constexpr auto display_timeout = 10s;
     constexpr auto reconnect_grace = 60s;
     constexpr auto lease_interval = 3s;
@@ -83,7 +84,6 @@ namespace platf::rds {
       std::uint32_t session_id {};
       std::uint64_t epoch {};
       display_mode_t mode {};
-      std::wstring device_path;
       std::unique_ptr<vdd::WindowsControlTransport> transport;
       vdd::CreateTemporaryDisplayOwnedRequest request {};
 
@@ -108,7 +108,6 @@ namespace platf::rds {
         result.adapter_luid_low_part = target.value.adapter_luid.low_part;
         result.adapter_luid_high_part = target.value.adapter_luid.high_part;
         result.owner_capability = request.owner_capability.bytes;
-        result.control_device_path = device_path;
         return result;
       }
 
@@ -275,6 +274,11 @@ namespace platf::rds {
         if (!ring) {
           return std::nullopt;
         }
+        ring->open_control_device = [connection = weak_from_this(), session_id = binding->session_id]() -> void * {
+          const auto self = connection.lock();
+          DWORD native_error {};
+          return self ? self->open_device(session_id, native_error) : nullptr;
+        };
         return display_target_t {std::move(*ring), binding->epoch};
       }
 
@@ -286,6 +290,39 @@ namespace platf::rds {
       // The bound display belongs to the current session and mode. Call with the lock held.
       [[nodiscard]] bool settled() const {
         return binding_ && binding_->epoch == epoch_ && binding_->mode == mode_;
+      }
+
+      /**
+       * @brief A new handle to the display device of the session, or null.
+       * @details The provider opens it: Windows refuses that to this process, which runs in the
+       *          console's session.
+       */
+      HANDLE open_device(const std::uint32_t session_id, DWORD &native_error) {
+        // One request at a time, because the next one invalidates the previous answer.
+        std::lock_guard request_lock {device_mutex_};
+        std::unique_lock lock {mutex_};
+        const auto request = ++device_request_;
+        device_reply_.reset();
+        lock.unlock();
+        if (!pipe_->write(wire::encode(wire::MessageType::OpenDevice, request))) {
+          native_error = ERROR_BROKEN_PIPE;
+          return nullptr;
+        }
+        lock.lock();
+        if (!changed_.wait_for(lock, device_reply_timeout, [&]() {
+              return dead_ || device_reply_;
+            }) ||
+            dead_) {
+          native_error = ERROR_TIMEOUT;
+          return nullptr;
+        }
+        const auto reply = *device_reply_;
+        lock.unlock();
+        if (reply.error || reply.session_id != session_id) {
+          native_error = reply.error ? reply.error : ERROR_FILE_NOT_FOUND;
+          return nullptr;
+        }
+        return pipe_->duplicate_from_server(reply.handle, native_error);
       }
 
       void read_messages() {
@@ -325,6 +362,16 @@ namespace platf::rds {
             case wire::MessageType::Logon:
               BOOST_LOG(info) << "Client "sv << client_uuid << " signed in to Windows session "sv << value;
               break;
+            case wire::MessageType::Device:
+              {
+                const auto reply = message.as<wire::DeviceMessage>();
+                std::lock_guard lock {mutex_};
+                if (reply.request == device_request_) {
+                  device_reply_ = reply;
+                  changed_.notify_all();
+                }
+                break;
+              }
             case wire::MessageType::Disconnect:
               BOOST_LOG(info) << "Windows is disconnecting client "sv << client_uuid << ", reason "sv << value;
               break;
@@ -442,17 +489,16 @@ namespace platf::rds {
 
         const auto device_deadline = clock_type::now() + device_timeout;
         for (;;) {
-          auto opened = vdd::open_remote_session_device(session_id);
-          if (opened.ok()) {
-            binding->transport = std::move(opened.transport);
-            binding->device_path = std::move(opened.device_path);
+          DWORD native_error {};
+          if (const auto device = open_device(session_id, native_error)) {
+            binding->transport = std::make_unique<vdd::WindowsControlTransport>(device);
             break;
           }
           if (superseded(epoch, mode)) {
             return nullptr;
           }
           if (clock_type::now() >= device_deadline) {
-            BOOST_LOG(error) << "No display device appeared for Windows session "sv << session_id << ", error "sv << opened.native_error;
+            BOOST_LOG(error) << "No display device appeared for Windows session "sv << session_id << ", error "sv << native_error;
             return nullptr;
           }
           std::this_thread::sleep_for(poll_interval);
@@ -510,6 +556,9 @@ namespace platf::rds {
       std::uint64_t epoch_ {};
       bool input_ready_ {};
       std::shared_ptr<binding_t> binding_;
+      std::mutex device_mutex_;
+      std::uint32_t device_request_ {};
+      std::optional<wire::DeviceMessage> device_reply_;
       bool dead_ {};
       std::string end_reason_;
     };

@@ -121,13 +121,13 @@ try {
     $refreshAst = [Management.Automation.Language.Parser]::ParseFile($refreshPath,[ref]$null,[ref]$null)
     $versionFunction = $refreshAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-PackageVersionFromPrebuiltRoot'},$true)
     . ([scriptblock]::Create($versionFunction.Extent.Text))
-    Assert-That ((Resolve-PackageVersionFromPrebuiltRoot -Path $cache) -ceq '1.7.0.0') 'Reviewed metadata must supply real component version regardless of cache directory name'
+    Assert-That ((Resolve-PackageVersionFromPrebuiltRoot -Path $cache) -ceq '1.7.1.0') 'Reviewed metadata must supply real component version regardless of cache directory name'
     $refresh = Get-Content $refreshPath -Raw
     $gate = $refresh.IndexOf('& $producerVerifier -Repository')
     Assert-That ($gate -gt 0 -and $gate -lt $refresh.IndexOf('$resolvedPackageVersion = Resolve-PackageVersion')) 'Refresh must verify producer before version resolution/copy/build'
-    Assert-That ($realLock.tag -ceq 'v1.7.0' -and $realLock.source_revision -ceq '90f851d290fdbfc8c4e2b9c81fe37b6ca3eb46bb' -and
-        $realLock.archive_sha256 -ceq 'a8935d553d0b942c56ca7b6547836d27aec26274610b7af0dc3a114c7e32f181' -and
-        $realLock.driver_ver -ceq '12/27/2026,1.7.0.0') 'Reviewed production display identity must remain exact'
+    Assert-That ($realLock.tag -ceq 'v1.7.1' -and $realLock.source_revision -ceq '0c7ed71e257cf72c50a2876ac134b52a780e56c0' -and
+        $realLock.archive_sha256 -ceq '3dc76f02a7a809771c53419b0a6487ab20eea4dc3f78e67cd0b955698a4409fe' -and
+        $realLock.driver_ver -ceq '12/28/2026,1.7.1.0') 'Reviewed production display identity must remain exact'
     $cmake = Get-Content (Join-Path $RepositoryRoot 'cmake/packaging/windows.cmake') -Raw
     Assert-That ($cmake.Contains('-LockPath "${SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_LOCK}"') -and
         $cmake.Contains('set(_sunshine_vdd_provenance_args -ValidateOnly)')) 'CMake must verify explicit prebuilt roots too'

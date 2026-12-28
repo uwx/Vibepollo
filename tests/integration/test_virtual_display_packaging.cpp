@@ -152,7 +152,7 @@ TEST(SunshineVirtualDisplayPackaging, RenderAdapterSelectionUsesConfiguredThenDe
 
 TEST(SunshineVirtualDisplayPackaging, DriverRefreshConsumesPinnedLibvirtualdisplayRelease) {
   EXPECT_EQ(contract::libvirtualdisplay_repository, "uwx/libvirtualdisplay");
-  EXPECT_EQ(contract::libvirtualdisplay_release_tag, "v1.7.0");
+  EXPECT_EQ(contract::libvirtualdisplay_release_tag, "v1.7.1");
 }
 
 TEST(SunshineVirtualDisplayPackaging, DriverRefreshUsesThePinnedReleasePayload) {

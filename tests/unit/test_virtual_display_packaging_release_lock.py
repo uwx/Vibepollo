@@ -13,10 +13,10 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
     def test_audited_release_identity_and_cpp_expectation(self):
         lock = json.loads((ROOT / "third-party/libvirtualdisplay-release/windows-x64.json").read_text())
         self.assertEqual(lock["repository"], "uwx/libvirtualdisplay")
-        self.assertEqual(lock["tag"], "v1.7.0")
-        self.assertEqual(lock["source_revision"], "90f851d290fdbfc8c4e2b9c81fe37b6ca3eb46bb")
-        self.assertEqual(lock["archive_sha256"], "a8935d553d0b942c56ca7b6547836d27aec26274610b7af0dc3a114c7e32f181")
-        self.assertEqual(lock["driver_ver"], "12/27/2026,1.7.0.0")
+        self.assertEqual(lock["tag"], "v1.7.1")
+        self.assertEqual(lock["source_revision"], "0c7ed71e257cf72c50a2876ac134b52a780e56c0")
+        self.assertEqual(lock["archive_sha256"], "3dc76f02a7a809771c53419b0a6487ab20eea4dc3f78e67cd0b955698a4409fe")
+        self.assertEqual(lock["driver_ver"], "12/28/2026,1.7.1.0")
         source = (ROOT / "tests/integration/test_virtual_display_packaging.cpp").read_text()
         tags = re.findall(r'EXPECT_EQ\(contract::libvirtualdisplay_release_tag, "([^"]+)"\);', source)
         self.assertEqual(tags, [lock["tag"]])
@@ -71,8 +71,8 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
             script.write_text(
                 f'include("{ROOT.as_posix()}/cmake/packaging/windows_virtual_display_contract.cmake")\n'
                 'if(NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_REPOSITORY STREQUAL "uwx/libvirtualdisplay" OR '
-                'NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_TAG STREQUAL "v1.7.0")\n'
-                '  message(FATAL_ERROR "Packaging contract does not consume audited v1.7.0")\n'
+                'NOT SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_TAG STREQUAL "v1.7.1")\n'
+                '  message(FATAL_ERROR "Packaging contract does not consume audited v1.7.1")\n'
                 'endif()\n')
             subprocess.run(["cmake", "-P", str(script)], check=True)
 
