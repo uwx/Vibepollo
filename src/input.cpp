@@ -2497,6 +2497,54 @@ namespace input {
   }
 #endif
 
+  void release_held(std::shared_ptr<input_t> &input) {
+    if (!input) {
+      return;
+    }
+    task_pool.push([input]() {
+      {
+        std::lock_guard<std::mutex> lg(input->input_queue_lock);
+        if (input->input_closed) {
+          return;
+        }
+      }
+      task_pool.cancel(input->key_press_repeat_id);
+      input->key_press_repeat_id = nullptr;
+      input->repeating_key = 0;
+      input->repeat_next_at = {};
+      task_pool.cancel(input->mouse_left_button_timeout);
+      input->mouse_left_button_timeout = nullptr;
+      auto &host = input->host();
+      for (int x = 1; x < host.mouse_press.size(); ++x) {
+        if (host.mouse_press_owner[x] == input.get()) {
+          send_mouse_button(*input, x, true);
+          host.mouse_press[x] = false;
+          host.mouse_press_owner[x] = nullptr;
+        }
+      }
+      for (const auto &[client_key, held] : input->keys) {
+        release_key(*input, held);
+      }
+      input->keys.clear();
+      input->shortcutFlags = 0;
+      input->guide_key_pressed = false;
+      for (auto &gamepad : input->gamepads) {
+        if (gamepad.guide_key_down) {
+          gamepad.guide_key_down = false;
+          send_gamepad_state(gamepad);
+        }
+      }
+      if (input->client_context) {
+        platf::touch_input_t touch {};
+        touch.eventType = LI_TOUCH_EVENT_CANCEL_ALL;
+        platf::touch_update(input->client_context.get(), {}, touch);
+        platf::pen_input_t pen {};
+        pen.eventType = LI_TOUCH_EVENT_CANCEL_ALL;
+        platf::pen_update(input->client_context.get(), {}, pen);
+      }
+    });
+  }
+
   void reset(std::shared_ptr<input_t> &input) {
     if (!input) {
       return;

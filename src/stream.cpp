@@ -735,6 +735,8 @@ namespace stream {
       // peer connects, -1 once disconnected. The input worker reads this without
       // touching the ENet peer.
       std::shared_ptr<std::atomic<std::int64_t>> last_rx_ms {std::make_shared<std::atomic<std::int64_t>>(0)};
+      // Control thread only: whether the stale-peer input release already ran.
+      bool stale_input_released = false;
       std::uint32_t seq;
 
       platf::feedback_queue_t feedback_queue;
@@ -1199,13 +1201,27 @@ namespace stream {
         }
         auto &stamp = *session->control.last_rx_ms;
         const auto peer = session->control.peer;
+        std::int64_t stamp_value = -1;
+        bool responsive = true;
         if (!peer) {
-          stamp.store(-1, std::memory_order_relaxed);
+          session->control.stale_input_released = false;
+          responsive = false;
         } else if (!peer->lastReceiveTime) {
-          stamp.store(0, std::memory_order_relaxed);
+          stamp_value = 0;
         } else {
           const auto age = ENET_TIME_DIFFERENCE(peer->host->serviceTime, peer->lastReceiveTime);
-          stamp.store(now_ms - static_cast<std::int64_t>(age), std::memory_order_relaxed);
+          stamp_value = now_ms - static_cast<std::int64_t>(age);
+          responsive = now_ms - stamp_value <= 1000;
+        }
+        stamp.store(stamp_value, std::memory_order_relaxed);
+        if (responsive) {
+          session->control.stale_input_released = false;
+        } else if (peer && stamp_value > 0 && !session->control.stale_input_released && session->input) {
+          // Windows native repeat keeps firing while a VHF key stays held.
+          // Release the held state once per stale episode; the client can keep
+          // using the context if it recovers.
+          input::release_held(session->input);
+          session->control.stale_input_released = true;
         }
       }
     }

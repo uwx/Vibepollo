@@ -361,6 +361,16 @@ int main(int argc, char **argv) {
     disconnect(a);
     enqueue(MOUSE_MOVE_REL_MAGIC_GEN5, crypto::PERM::input_mouse);
     assert(a->input_queue.empty() && task_pool.tasks.empty());
+  } else if (test == "stale_release_keeps_context") {
+    key(a, 0x41); button(a, 1);
+    release_held(a); task_pool.drain();
+    expect({{0x41, false, 0}, {0x41, true, 0}});
+    assert(events == (std::vector<event_t>{{1, false}, {1, true}}));
+    assert(!a->input_closed);
+    platf::keyboard_events.clear(); events.clear();
+    key(a, 0x42); key(a, 0x42, true);
+    expect({{0x42, false, 0}, {0x42, true, 0}});
+    disconnect(a);
   } else if (test == "late_packets_and_double_reset") {
     key(a, 0x41);
     a->input_queue.push_back({{1}}); reset(a);
@@ -643,6 +653,7 @@ def main():
         'void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet)',
         'void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM &permission)',
         'void reset(std::shared_ptr<input_t> &input)',
+        'void release_held(std::shared_ptr<input_t> &input)',
     )
     handlers = '\n'.join(function(source, signature) for signature in signatures if signature in source)
     import re
