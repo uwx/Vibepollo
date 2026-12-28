@@ -9,6 +9,7 @@ extern "C" {
 }
 
 // standard includes
+#include <algorithm>
 #include <atomic>
 #include <bitset>
 #include <chrono>
@@ -38,6 +39,12 @@ using namespace std::literals;
 namespace input {
 
   constexpr auto MAX_GAMEPADS = std::min((std::size_t) platf::MAX_GAMEPADS, sizeof(std::int16_t) * 8);
+
+  // One clock for repeat scheduling and packet receive times. Tests provide
+  // their own definition so timing cases stay deterministic.
+  std::chrono::steady_clock::time_point input_now() {
+    return std::chrono::steady_clock::now();
+  }
 
   constexpr auto VKEY_SHIFT = 0x10;
   constexpr auto VKEY_LSHIFT = 0xA0;
@@ -227,6 +234,12 @@ namespace input {
     std::vector<uint8_t> data;
     uint64_t guide_permission_state = 1;
     bool guide_press_allowed = true;
+    // Keyboard events carry the receive time and identity so a synthetic repeat
+    // can stop at the key-up even when the input worker is behind.
+    std::chrono::steady_clock::time_point received_at {};
+    bool key_event = false;
+    uint16_t key_code = 0;
+    bool key_release = false;
   };
 
   struct input_t {
@@ -261,6 +274,11 @@ namespace input {
     std::unordered_map<uint16_t, held_key_t> keys;
     task_pool_util::TaskPool::task_id_t key_press_repeat_id {};
     uint16_t repeating_key = 0;
+    // Time of the next repeat tick. Repeats are scheduled from elapsed time so
+    // a slow input worker catches up instead of dropping or bursting.
+    std::chrono::steady_clock::time_point repeat_next_at {};
+    // Empty means the transport has no separate liveness signal.
+    std::function<bool()> client_responsive;
 
     // Captured from this session's effective app/client configuration at launch.
     // A later reload cannot retarget a held press or change its release key.
@@ -1107,9 +1125,36 @@ namespace input {
   }
 
   void repeat_key(std::shared_ptr<input_t> input, uint16_t key_code) {
+    const auto now = input_now();
+    std::optional<std::chrono::steady_clock::time_point> release_at;
+    {
+      std::lock_guard<std::mutex> lock(input->input_queue_lock);
+      if (input->input_closed) {
+        input->key_press_repeat_id = nullptr;
+        return;
+      }
+      for (const auto &entry : input->input_queue) {
+        if (entry.key_event && entry.key_release && entry.key_code == key_code) {
+          release_at = entry.received_at;
+          break;
+        }
+      }
+    }
     auto it = input->keys.find(key_code);
-    if (it == input->keys.end()) {
+    if (it == input->keys.end() || input->repeating_key != key_code || input->repeat_next_at == std::chrono::steady_clock::time_point {}) {
       input->key_press_repeat_id = nullptr;
+      return;
+    }
+    const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(config::input.key_repeat_period);
+    if (period.count() <= 0) {
+      input->key_press_repeat_id = nullptr;
+      return;
+    }
+    if (input->client_responsive && !input->client_responsive()) {
+      // The client stopped communicating. Do not generate repeats for the
+      // outage, and do not catch up for it when the connection returns.
+      input->repeat_next_at = now + period;
+      input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, period, input, key_code).task_id;
       return;
     }
     auto held = it->second;
@@ -1119,8 +1164,23 @@ namespace input {
     // A HID keyboard repeats held keys in Windows. Sending repeated identical
     // HID downs has no effect, and re-sending temporary modifier transitions
     // around them would instead pulse those modifiers on every timer tick.
-    if (!uses_native_key_repeat(*input, host.key)) send_key_and_modifiers(*input, held);
-    input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_period, input, key_code).task_id;
+    const auto native_repeat = uses_native_key_repeat(*input, host.key);
+    if (native_repeat) {
+      input->key_press_repeat_id = nullptr;
+      return;
+    }
+    const auto stop_at = release_at ? std::min(*release_at, now) : now;
+    while (input->repeat_next_at <= stop_at) {
+      send_key_and_modifiers(*input, held);
+      input->repeat_next_at += period;
+    }
+    if (release_at) {
+      // The key-up is already queued; let the input worker release the key.
+      input->key_press_repeat_id = nullptr;
+      return;
+    }
+    const auto remaining = input->repeat_next_at > now ? input->repeat_next_at - now : std::chrono::steady_clock::duration::zero();
+    input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, remaining, input, key_code).task_id;
   }
 
   bool passthrough_guide_key(input_t &input, uint16_t key_code, bool release, bool guide_press_allowed = true) {
@@ -1152,9 +1212,12 @@ namespace input {
     return true;
   }
 
-  void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet, bool guide_press_allowed = true) {
+  void passthrough(std::shared_ptr<input_t> &input, PNV_KEYBOARD_PACKET packet, bool guide_press_allowed = true, std::chrono::steady_clock::time_point received_at = input_now()) {
     const bool release = util::endian::little(packet->header.magic) == KEY_UP_EVENT_MAGIC;
     const uint16_t key_code = packet->keyCode & 0x00FF;
+    if (received_at == std::chrono::steady_clock::time_point {}) {
+      received_at = input_now();
+    }
     if (passthrough_guide_key(*input, key_code, release, guide_press_allowed)) {
       return;
     }
@@ -1166,6 +1229,23 @@ namespace input {
       if (input->repeating_key == key_code) {
         task_pool.cancel(input->key_press_repeat_id);
         input->key_press_repeat_id = nullptr;
+        const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(config::input.key_repeat_period);
+        const auto &host = input->host().keys.at(host_keycode(it->second.host_key));
+        if (input->repeat_next_at != std::chrono::steady_clock::time_point {} &&
+            !uses_native_key_repeat(*input, host.key) && period.count() > 0) {
+          // Emit repeats that were due before the client released the key even
+          // if the repeat timer was starved by a slow input worker.
+          auto repeat_held = it->second;
+          repeat_held.host_key = host.key;
+          repeat_held.flags = host.flags;
+          const auto stop_at = std::min(received_at, input_now());
+          while (input->repeat_next_at <= stop_at) {
+            send_key_and_modifiers(*input, repeat_held);
+            input->repeat_next_at += period;
+          }
+        }
+        input->repeating_key = 0;
+        input->repeat_next_at = {};
       }
       release_key(*input, it->second);
       input->keys.erase(it);
@@ -1225,7 +1305,13 @@ namespace input {
     // including when a failed VHF child is removed. Windows already repeats
     // VHF keys, so do not create a periodic no-op timer for those keys.
     if (!uses_native_key_repeat(*input, host.key) && config::input.key_repeat_delay.count() > 0) {
-      input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, config::input.key_repeat_delay, input, key_code).task_id;
+      const auto delay = std::chrono::duration_cast<std::chrono::steady_clock::duration>(config::input.key_repeat_delay);
+      input->repeat_next_at = received_at + delay;
+      const auto now = input_now();
+      const auto remaining = input->repeat_next_at > now ? input->repeat_next_at - now : std::chrono::steady_clock::duration::zero();
+      input->key_press_repeat_id = task_pool.pushDelayed(repeat_key, remaining, input, key_code).task_id;
+    } else {
+      input->repeat_next_at = {};
     }
   }
 
@@ -2203,7 +2289,7 @@ namespace input {
           const bool guide_press_allowed = entry.guide_press_allowed &&
                                            (permission_state & 1) != 0 &&
                                            entry.guide_permission_state == permission_state;
-          passthrough(input, (PNV_KEYBOARD_PACKET) payload, guide_press_allowed);
+          passthrough(input, (PNV_KEYBOARD_PACKET) payload, guide_press_allowed, entry.received_at);
           break;
         }
         case UTF8_TEXT_EVENT_MAGIC:
@@ -2380,11 +2466,20 @@ namespace input {
       if (input->input_closed) {
         return;
       }
-      input->input_queue.push_back({
+      queued_input_packet_t entry {
         std::move(input_data),
         input->guide_permission_state.load(std::memory_order_acquire),
         (permission & crypto::PERM::input_controller) != crypto::PERM::_no,
-      });
+        input_now(),
+      };
+      if ((packet->magic == KEY_DOWN_EVENT_MAGIC || packet->magic == KEY_UP_EVENT_MAGIC) &&
+          entry.data.size() >= sizeof(NV_KEYBOARD_PACKET)) {
+        const auto *keyboard = reinterpret_cast<const NV_KEYBOARD_PACKET *>(entry.data.data());
+        entry.key_event = true;
+        entry.key_code = static_cast<uint16_t>(keyboard->keyCode & 0x00FF);
+        entry.key_release = packet->magic == KEY_UP_EVENT_MAGIC;
+      }
+      input->input_queue.push_back(std::move(entry));
       schedule_input_task = geometry::request_serialized_worker_wake(input->input_queue_task_scheduled);
     }
     if (schedule_input_task) {
@@ -2420,6 +2515,8 @@ namespace input {
     task_pool.push([input]() {
       task_pool.cancel(input->key_press_repeat_id);
       input->key_press_repeat_id = nullptr;
+      input->repeating_key = 0;
+      input->repeat_next_at = {};
       task_pool.cancel(input->mouse_left_button_timeout);
       input->mouse_left_button_timeout = nullptr;
       auto &host = input->host();
@@ -2489,7 +2586,7 @@ namespace input {
     return input && input->allocated_gamepads.load(std::memory_order_relaxed) != 0;
   }
 
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads, std::shared_ptr<sink_t> sink) {
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads, std::shared_ptr<sink_t> sink, std::function<bool()> client_responsive) {
     auto input = std::make_shared<input_t>(
       mail->event<input::touch_port_t>(mail::touch_port),
       mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback, platf::GAMEPAD_FEEDBACK_QUEUE_CAPACITY, false),
@@ -2497,6 +2594,7 @@ namespace input {
     );
     input->persist_gamepads = persist_gamepads;
     input->sink = std::move(sink);
+    input->client_responsive = std::move(client_responsive);
     start_input_geometry_refresh(input);
     if (input->sink) {
       return input;

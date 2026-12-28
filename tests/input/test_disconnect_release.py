@@ -96,6 +96,11 @@ void key(std::shared_ptr<input_t> &input, short code, bool release = false, int 
   keyboard_packet p {{release ? KEY_UP_EVENT_MAGIC : 0}, static_cast<char>(flags), code, static_cast<char>(mods)};
   passthrough(input, &p);
 }
+void key_at(std::shared_ptr<input_t> &input, short code, bool release, std::chrono::steady_clock::time_point at, int mods = 0, int flags = 0) {
+  keyboard_packet p {{release ? KEY_UP_EVENT_MAGIC : 0}, static_cast<char>(flags), code, static_cast<char>(mods)};
+  passthrough(input, &p, true, at);
+}
+void wait_for_repeat() { fake_now += 15ms; }
 void button(std::shared_ptr<input_t> &input, int code, bool release = false) {
   button_packet p {{release ? MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5 : 0}, code};
   passthrough(input, &p);
@@ -232,17 +237,17 @@ int main(int argc, char **argv) {
     disconnect(a); assert(host_keys.empty());
   } else if (test == "repeat_cancelled_on_disconnect") {
     config::input.key_repeat_delay = 10ms;
-    key(a, 0x41); task_pool.fire(); disconnect(a);
+    key(a, 0x41); wait_for_repeat(); task_pool.fire(); disconnect(a);
     expect({{0x41, false, 0}, {0x41, false, 0}, {0x41, true, 0}});
     assert(task_pool.timers.empty());
   } else if (test == "other_client_repeat_survives") {
     config::input.key_repeat_delay = 10ms;
-    key(a, 0x41); disconnect(b); task_pool.fire(); disconnect(a);
+    key(a, 0x41); disconnect(b); wait_for_repeat(); task_pool.fire(); disconnect(a);
     expect({{0x41, false, 0}, {0x41, false, 0}, {0x41, true, 0}});
   } else if (test == "repeat_uses_original_mapping") {
     config::input.key_repeat_delay = 10ms;
     config::input.keybindings[0x41] = 0x42; key(a, 0x41);
-    config::input.keybindings[0x41] = 0x43; task_pool.fire(); disconnect(a);
+    config::input.keybindings[0x41] = 0x43; wait_for_repeat(); task_pool.fire(); disconnect(a);
     expect({{0x42, false, 0}, {0x42, false, 0}, {0x42, true, 0}});
   } else if (test == "repeat_rechecks_modifiers") {
     config::input.key_repeat_delay = 10ms;
@@ -251,21 +256,45 @@ int main(int argc, char **argv) {
     // Two timers; fire only the repeating ordinary key from a.
     auto f = std::move(task_pool.timers.at(a->key_press_repeat_id));
     task_pool.timers.erase(a->key_press_repeat_id);
-    platf::keyboard_events.clear(); f();
+    platf::keyboard_events.clear(); wait_for_repeat(); f();
     expect({{0x41, false, 0}});
     disconnect(a); disconnect(b); assert(task_pool.timers.empty());
   } else if (test == "repeat_real_alt_released") {
     config::input.key_repeat_delay = 10ms;
     key(a, VKEY_LMENU); key(a, 0x41, false, MODIFIER_ALT);
     key(a, VKEY_LMENU, true); platf::keyboard_events.clear();
-    task_pool.fire(); expect({{0x41, false, 0}});
+    wait_for_repeat(); task_pool.fire(); expect({{0x41, false, 0}});
     disconnect(a);
+  } else if (test == "repeat_catches_up_before_release") {
+    config::input.key_repeat_delay = 10ms;
+    const auto now = input_now();
+    key_at(a, 0x41, false, now - 100ms);
+    platf::keyboard_events.clear();
+    key_at(a, 0x41, true, now - 55ms);
+    // 10, 20, 30 and 40 ms after key-down are due before the release at 45 ms.
+    expect({{0x41, false, 0}, {0x41, false, 0}, {0x41, false, 0}, {0x41, false, 0}, {0x41, true, 0}});
+    assert(task_pool.timers.empty());
+    disconnect(a);
+  } else if (test == "repeat_release_cancels_timer") {
+    config::input.key_repeat_delay = 10ms;
+    key(a, 0x41); wait_for_repeat(); key(a, 0x41, true);
+    expect({{0x41, false, 0}, {0x41, false, 0}, {0x41, true, 0}});
+    assert(task_pool.timers.empty());
+  } else if (test == "repeat_stops_when_client_unresponsive") {
+    config::input.key_repeat_delay = 10ms;
+    a->client_responsive = [] { return false; };
+    key(a, 0x41); wait_for_repeat(); task_pool.fire();
+    expect({{0x41, false, 0}});
+    assert(!task_pool.timers.empty());
+    disconnect(a);
+    expect({{0x41, false, 0}, {0x41, true, 0}});
+    assert(task_pool.timers.empty());
   } else if (test == "native_repeat_does_not_pulse_synthetic_modifiers") {
     config::input.key_repeat_delay = 10ms;
     key(a, 0x41, false, MODIFIER_SHIFT);
     platf::native_repeat = true;
     platf::keyboard_events.clear();
-    task_pool.fire();
+    wait_for_repeat(); task_pool.fire();
 #ifdef _WIN32
     expect({});
 #else

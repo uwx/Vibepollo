@@ -731,6 +731,10 @@ namespace stream {
       std::uint32_t enet_recv_baseline;
 
       net::peer_t peer;
+      // Host steady-clock milliseconds of the last control packet, 0 before the
+      // peer connects, -1 once disconnected. The input worker reads this without
+      // touching the ENet peer.
+      std::shared_ptr<std::atomic<std::int64_t>> last_rx_ms {std::make_shared<std::atomic<std::int64_t>>(0)};
       std::uint32_t seq;
 
       platf::feedback_queue_t feedback_queue;
@@ -1184,6 +1188,28 @@ namespace stream {
     ENetEvent event;
     auto res = enet_host_service(_host.get(), &event, (enet_uint32) timeout.count());
 
+    // Publish how recently each peer was heard from. ENet pings and ACKs are
+    // handled inside enet_host_service, so this must run even when res is 0.
+    {
+      auto lg = _sessions.lock();
+      const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+      for (auto *session : *_sessions) {
+        if (!session) {
+          continue;
+        }
+        auto &stamp = *session->control.last_rx_ms;
+        const auto peer = session->control.peer;
+        if (!peer) {
+          stamp.store(-1, std::memory_order_relaxed);
+        } else if (!peer->lastReceiveTime) {
+          stamp.store(0, std::memory_order_relaxed);
+        } else {
+          const auto age = ENET_TIME_DIFFERENCE(peer->host->serviceTime, peer->lastReceiveTime);
+          stamp.store(now_ms - static_cast<std::int64_t>(age), std::memory_order_relaxed);
+        }
+      }
+    }
+
     if (res > 0) {
       auto session = get_session(event.peer, event.data);
       if (!session) {
@@ -1226,6 +1252,7 @@ namespace stream {
           break;
         case ENET_EVENT_TYPE_DISCONNECT:
           BOOST_LOG(info) << "CLIENT DISCONNECTED"sv;
+          session->control.last_rx_ms->store(-1, std::memory_order_relaxed);
           session->client_disconnected.store(true, std::memory_order_release);
           // No more clients to send video data to ^_^
           if (session->state == session::state_e::RUNNING) {
@@ -2148,6 +2175,7 @@ namespace stream {
 
               enet_peer_disconnect_now(session->control.peer, 0);
               session->control.peer = nullptr;
+              session->control.last_rx_ms->store(-1, std::memory_order_relaxed);
             }
 
             session->controlEnd.raise(true);
@@ -4231,7 +4259,21 @@ namespace stream {
         }
       }
 #endif
-      session.input = input::alloc(session.mail, session.config.guide_button, session.config.gcpersist, std::move(input_sink));
+      auto control_last_rx_ms = session.control.last_rx_ms;
+      session.input = input::alloc(
+        session.mail, session.config.guide_button, session.config.gcpersist, std::move(input_sink),
+        [control_last_rx_ms]() {
+          const auto stamp = control_last_rx_ms->load(std::memory_order_relaxed);
+          if (stamp == 0) {
+            return true;
+          }
+          if (stamp < 0) {
+            return false;
+          }
+          const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+          return now_ms - stamp <= 1500;
+        }
+      );
       input::update_guide_button_permissions(session.input, session.permission);
 
       const auto &monitor = session.config.monitor;

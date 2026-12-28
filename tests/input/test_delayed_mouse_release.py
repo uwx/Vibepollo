@@ -25,6 +25,7 @@ def function(source, signature):
 
 PRELUDE = r'''
 #include "src/input_session_config.h"
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <atomic>
@@ -44,6 +45,8 @@ PRELUDE = r'''
 #include <unordered_map>
 #include <vector>
 using namespace std::chrono_literals;
+std::chrono::steady_clock::time_point fake_now {std::chrono::milliseconds {1000000}};
+std::chrono::steady_clock::time_point input_now() { return fake_now; }
 struct worker_t {
   using task_id_t = void *;
   struct timer_t { task_id_t task_id; };
@@ -90,6 +93,7 @@ constexpr int VKEY_SHIFT = 0x10, VKEY_LSHIFT = 0xA0, VKEY_RSHIFT = 0xA1;
 constexpr int VKEY_CONTROL = 0x11, VKEY_LCONTROL = 0xA2, VKEY_RCONTROL = 0xA3;
 constexpr int VKEY_MENU = 0x12, VKEY_LMENU = 0xA4, VKEY_RMENU = 0xA5;
 struct keyboard_packet { struct { int magic; } header; char flags; short keyCode; char modifiers; };
+using NV_KEYBOARD_PACKET = keyboard_packet;
 using PNV_KEYBOARD_PACKET = keyboard_packet *;
 int apply_shortcut(short key) { return key == 0x70; }
 struct held_key_t { uint16_t host_key; uint8_t flags; uint8_t modifiers; };
@@ -163,6 +167,8 @@ struct input_t {
   std::unordered_map<uint16_t, held_key_t> keys;
   worker_t::task_id_t key_press_repeat_id = nullptr;
   uint16_t repeating_key = 0;
+  std::function<bool()> client_responsive;
+  std::chrono::steady_clock::time_point repeat_next_at {};
   // Fake backend constructor; compile the production field initializers below.
   explicit input_t(input::guide_button_config_t guide_button = {config::input.guide_button_key, config::input.guide_button_controller}):
       guide_button_key {guide_button.key},

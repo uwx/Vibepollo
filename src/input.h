@@ -45,7 +45,7 @@ namespace input {
    * @param sink Where this stream's keyboard and mouse go. Null means the host's own devices.
    * Touch and pen packets are ignored when a sink is given.
    */
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads = false, std::shared_ptr<sink_t> sink = {});
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, guide_button_config_t guide_button, bool persist_gamepads = false, std::shared_ptr<sink_t> sink = {}, std::function<bool()> client_responsive = {});
 
   /**
    * @brief Whether any gamepad slot of this input context is currently allocated.
