@@ -2507,6 +2507,9 @@ namespace input {
         if (input->input_closed) {
           return;
         }
+        // Packets queued before the peer went silent must not re-press a key
+        // after this release.
+        input->input_queue.clear();
       }
       task_pool.cancel(input->key_press_repeat_id);
       input->key_press_repeat_id = nullptr;

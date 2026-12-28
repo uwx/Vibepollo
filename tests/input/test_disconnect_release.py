@@ -363,9 +363,11 @@ int main(int argc, char **argv) {
     assert(a->input_queue.empty() && task_pool.tasks.empty());
   } else if (test == "stale_release_keeps_context") {
     key(a, 0x41); button(a, 1);
+    a->input_queue.push_back({{1}});
     release_held(a); task_pool.drain();
     expect({{0x41, false, 0}, {0x41, true, 0}});
     assert(events == (std::vector<event_t>{{1, false}, {1, true}}));
+    assert(a->input_queue.empty());
     assert(!a->input_closed);
     platf::keyboard_events.clear(); events.clear();
     key(a, 0x42); key(a, 0x42, true);
