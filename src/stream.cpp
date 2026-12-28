@@ -4271,7 +4271,7 @@ namespace stream {
             return false;
           }
           const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-          return now_ms - stamp <= 1500;
+          return now_ms - stamp <= 1000;
         }
       );
       input::update_guide_button_permissions(session.input, session.permission);
