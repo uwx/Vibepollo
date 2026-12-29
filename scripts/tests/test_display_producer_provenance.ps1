@@ -126,7 +126,7 @@ try {
     $gate = $refresh.IndexOf('& $producerVerifier -Repository')
     Assert-That ($gate -gt 0 -and $gate -lt $refresh.IndexOf('$resolvedPackageVersion = Resolve-PackageVersion')) 'Refresh must verify producer before version resolution/copy/build'
     Assert-That ($realLock.tag -ceq 'v1.7.2' -and $realLock.source_revision -ceq '32cfecfb236bfcc979febec156ad81453eec73e7' -and
-        $realLock.archive_sha256 -ceq '4c31039b8a39f84187dcc49354aa0e73daf877ef50c4e4be01008f6886751964' -and
+        $realLock.archive_sha256 -ceq '88a0b813602203d41c3f6e165910c10f20f2af3fde9961ec26a51bb5d96ee8b7' -and
         $realLock.driver_ver -ceq '12/29/2026,1.7.2.0') 'Reviewed production display identity must remain exact'
     $cmake = Get-Content (Join-Path $RepositoryRoot 'cmake/packaging/windows.cmake') -Raw
     Assert-That ($cmake.Contains('-LockPath "${SUNSHINE_VDD_LIBVIRTUALDISPLAY_RELEASE_LOCK}"') -and

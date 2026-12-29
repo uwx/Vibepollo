@@ -15,7 +15,7 @@ class DisplayPackagingReleaseLock(unittest.TestCase):
         self.assertEqual(lock["repository"], "uwx/libvirtualdisplay")
         self.assertEqual(lock["tag"], "v1.7.2")
         self.assertEqual(lock["source_revision"], "32cfecfb236bfcc979febec156ad81453eec73e7")
-        self.assertEqual(lock["archive_sha256"], "4c31039b8a39f84187dcc49354aa0e73daf877ef50c4e4be01008f6886751964")
+        self.assertEqual(lock["archive_sha256"], "88a0b813602203d41c3f6e165910c10f20f2af3fde9961ec26a51bb5d96ee8b7")
         self.assertEqual(lock["driver_ver"], "12/29/2026,1.7.2.0")
         source = (ROOT / "tests/integration/test_virtual_display_packaging.cpp").read_text()
         tags = re.findall(r'EXPECT_EQ\(contract::libvirtualdisplay_release_tag, "([^"]+)"\);', source)
