@@ -127,7 +127,9 @@ constexpr int ENET_TIME_OVERFLOW = 86400000;
 using enet_uint32 = std::uint32_t;
 struct sockaddr {};
 struct address_t { sockaddr address; };
-struct ENetPeer { address_t address; int calls = 0; bool connected = true; std::uint32_t limit = 32, minimum = 5000, maximum = 30000; };
+struct ENetHost { std::uint32_t serviceTime = 0; };
+struct ENetPeer { address_t address; int calls = 0; bool connected = true; std::uint32_t limit = 32, minimum = 5000, maximum = 30000; std::uint32_t lastReceiveTime = 0; ENetHost *host = nullptr; };
+#define ENET_TIME_DIFFERENCE(a, b) ((a) - (b))
 struct ENetPacket { unsigned char *data; std::size_t dataLength; };
 enum { ENET_EVENT_TYPE_NONE, ENET_EVENT_TYPE_CONNECT, ENET_EVENT_TYPE_DISCONNECT, ENET_EVENT_TYPE_RECEIVE };
 struct ENetEvent { int type; ENetPeer *peer; std::uint32_t data; ENetPacket *packet; };
@@ -144,12 +146,13 @@ namespace platf { std::string from_sockaddr(sockaddr *) { return "peer"; } }
 namespace net { using packet_t = std::unique_ptr<ENetPacket>; int map_port(int port) { return port; } }
 constexpr int CONTROL_PORT = 47999;
 struct event_t { bool value = false; void raise(bool v) { value = v; } };
-namespace input { void reset(int &) { ++input_resets; } }
+namespace input { void reset(int &) { ++input_resets; } void release_held(int &) {} }
 template<class T> struct lockable_t {
   T value;
   struct lock_t { ~lock_t() {} };
   lock_t lock() { return {}; }
   T *operator->() { return &value; }
+  T &operator*() { return value; }
 };
 namespace stream {
 ''' + stop_reason + r'''
@@ -159,7 +162,13 @@ struct session_t {
   std::atomic<stop_reason_e> stop_reason {stop_reason_e::none};
   std::chrono::steady_clock::time_point pingTimeout {};
   std::atomic_bool client_disconnected {false};
-  struct { ENetPeer *peer = nullptr; std::uint32_t enet_recv_baseline = 0; std::string expected_peer_address; } control;
+  struct {
+    ENetPeer *peer = nullptr;
+    std::uint32_t enet_recv_baseline = 0;
+    std::string expected_peer_address;
+    std::shared_ptr<std::atomic<std::int64_t>> last_rx_ms = std::make_shared<std::atomic<std::int64_t>>(0);
+    bool stale_input_released = false;
+  } control;
   struct { int controlProtocolType = 0; } config;
   int input = 0;
   std::shared_ptr<event_t> shutdown_event = std::make_shared<event_t>();
@@ -175,7 +184,7 @@ void send_termination(session_t *) { ++termination_sends; }
 struct control_server_t {
   void flush() { ++control_flushes; }
   std::unique_ptr<host_t> _host = std::make_unique<host_t>();
-  std::unique_ptr<std::vector<session_t *>> _sessions = std::make_unique<std::vector<session_t *>>();
+  lockable_t<std::vector<session_t *>> _sessions;
   lockable_t<std::unordered_map<ENetPeer *, session_t *>> _peer_to_session;
   session_t *get_session(ENetPeer *peer, std::uint32_t) {
     auto it = _peer_to_session->find(peer); return it == _peer_to_session->end() ? nullptr : it->second;

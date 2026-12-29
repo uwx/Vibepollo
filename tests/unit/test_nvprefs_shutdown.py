@@ -53,6 +53,7 @@ program = r'''
 #include <map>
 #include <functional>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 #include "src/shutdown_phase.h"
@@ -93,7 +94,11 @@ struct NullLog {
   template<class T> NullLog &operator<<(const T &) { return *this; }
 };
 #define BOOST_LOG(level) NullLog{}
-namespace config { struct { struct { std::string name; int argc = 0; char **argv = nullptr; } cmd; } sunshine; }
+namespace config {
+  struct { bool windows_session_enabled = false; } video;
+  struct { struct { std::string name; int argc = 0; char **argv = nullptr; } cmd; } sunshine;
+}
+namespace platf { namespace rds { void reconcile(bool) {} void finish_reconcile() {} } }
 std::map<std::string_view, std::function<int(const char *, int, char **)>> cmd_to_func {
   {"version", [](const char *, int, char **) { return 23; }}
 };

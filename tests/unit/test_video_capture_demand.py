@@ -36,7 +36,8 @@ def fixture(root):
     # The existing production reinit must release the old producer first.
     assert capture.index('disp.reset();', retry_loop) < capture.index(reset, retry_loop)
     windows = (root / 'src/platform/windows/display_base.cpp').read_text()
-    rate_init = windows[windows.index('client_frame_rate = config.framerate;'):windows.index('\n    HRESULT status;', windows.index('client_frame_rate = config.framerate;'))]
+    rate_start = windows.index('client_frame_rate = config.framerate;')
+    rate_init = windows[rate_start:windows.index('\n  }', rate_start)]
     rate_adjust = block(windows, 'auto adjust_client_frame_rate = ')
     pacing_method = ''
     if 'auto capture_pacing_for_display = ' in capture:
@@ -71,6 +72,7 @@ def fixture(root):
 #include "src/video_capture_source.h"
 #include "src/video_policy.h"
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <future>
 #include <set>
@@ -103,6 +105,7 @@ struct display_t {
   DXGI_RATIONAL client_frame_rate_strict {0, 0};
   DXGI_RATIONAL display_refresh_rate {0, 1};
   int display_refresh_rate_rounded = 0;
+  std::uint64_t recovery_capture_instance = 0;
   explicit display_t(const config_t &config) {
     display_refresh_rate = desktop_refresh;
     display_refresh_rate_rounded = desktop_refresh_rounded;
@@ -124,6 +127,7 @@ std::shared_ptr<display_t> display(int, const std::string &, const config_t &con
 void reset_display(std::shared_ptr<platf::display_t> &disp, int type, const std::string &name, const config_t &config) {
   disp = platf::display(type, name, config);
 }
+void observe_recovery_capture_frame(const std::string &, std::uint64_t) {}
 using image_event_t = safe::event_t<std::shared_ptr<platf::img_t>>;
 struct capture_ctx_t { std::shared_ptr<image_event_t> images; config_t config; };
 using video::capture_config_for_consumers;

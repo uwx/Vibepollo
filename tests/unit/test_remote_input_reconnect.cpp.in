@@ -131,6 +131,8 @@ namespace remote_display_topology {
   }
 }  // namespace remote_display_topology
 
+namespace platf { namespace rds { void transport_lost(const std::string &, std::uint64_t) {} } }
+
 namespace nvhttp {
   std::mutex lifecycle, remote_http_control_transition_mutex, normal_http_app_transition_mutex;
   observed_mutex_t remote_input_cleanup_mutex;

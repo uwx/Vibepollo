@@ -99,13 +99,14 @@ namespace config { struct {int fec_percentage=0,packetsize=0;std::chrono::second
 namespace config {struct {std::string format="opus";bool high_quality_audio=false;} audio;}
 namespace video {int active_hevc_mode=3,active_av1_mode=3,active_pyrowave_mode=2;}
 namespace net {int encryption_mode_for_address(int) {return 0;}}
-namespace platf {std::uint64_t routed_link_bps(int,int){return 0;}}
+namespace platf {std::uint64_t routed_link_bps(int,int){return 0;} namespace rds { void transport_lost(const std::string &, std::uint64_t) {} } }
+void set_vulkan_hdr_layer_streaming_active(bool) {}
 namespace pyrowave {
 namespace protocol {constexpr int BITSTREAM_FORMAT=99;constexpr std::string_view ANNOUNCE_FEATURES="pw",ANNOUNCE_ADAPTIVE_FEC="fec";}
 namespace policy {struct framing_e {static constexpr int records=1;};int select_framing(bool,std::optional<std::uint32_t>){return 0;}}
 namespace bandwidth {std::uint64_t pacing_link_bps(std::uint64_t,std::uint64_t){return 0;}}
 }
-namespace remote_session {enum class role_e {game,input,monitor};}
+namespace remote_session {enum class role_e {game,input,monitor,windows_session}; inline constexpr bool outlives_stream(role_e role) { return role == role_e::monitor || role == role_e::windows_session; }}
 namespace pending_policy {
 bool disconnect_scope_matches(remote_session::role_e actual,remote_session::role_e expected,bool same,bool all) {return actual==expected && (same||all);}
 struct pending_owner_t {remote_session::role_e role;std::string client_uuid;std::uint64_t generation;};
@@ -204,6 +205,7 @@ void shutdown_all_sessions(){std::vector<std::string> ids;{std::lock_guard lock(
 namespace remote_session {void notify_monitor_shutdown(){topology.shutdown();}}
 namespace platf::virtual_display_cleanup {struct Result{bool virtual_displays_removed=true,physical_display_recovered=true;};Result terminate_all(const char *){physical=true;return {};}}
 namespace nvhttp {
+void end_windows_sessions() {}
 @TERMINAL@
 }
 void reset() {

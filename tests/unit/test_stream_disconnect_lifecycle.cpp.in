@@ -224,6 +224,7 @@ namespace stream {
     struct { int controlProtocolType = 0; unsigned encryptionFlagsEnabled = 0; } config;
     struct {
       peer_t *peer = nullptr;
+      std::shared_ptr<std::atomic<std::int64_t>> last_rx_ms = std::make_shared<std::atomic<std::int64_t>>(0);
       std::uint32_t seq = 41;
       std::vector<std::uint8_t> outgoing_iv = std::vector<std::uint8_t>(16, 0);
       struct {

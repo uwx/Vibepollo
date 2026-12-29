@@ -40,6 +40,7 @@ std::unordered_map<std::string, remote_role_owner_t> remote_role_owners;\n'''
         'void remember_remote_owner(',
         'std::optional<std::uint64_t> remote_owner_generation(',
         ('bool' if 'bool forget_remote_owner(' in nv else 'void') + ' forget_remote_owner(',
+        'void retire_remote_owner(',
         'void notify_remote_input_transport_lost(',
         'bool has_remote_role_owner()',
     ))
