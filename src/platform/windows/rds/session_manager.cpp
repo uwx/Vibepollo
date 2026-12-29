@@ -55,6 +55,7 @@ namespace platf::rds {
       int width {};
       int height {};
       int refresh_millihz {};
+      bool hdr {};
 
       bool operator==(const display_mode_t &) const = default;
     };
@@ -142,7 +143,7 @@ namespace platf::rds {
           client_uuid {request.client_uuid},
           pipe_ {std::move(pipe)},
           generation_ {request.generation},
-          mode_ {request.width, request.height, request.refresh_millihz} {
+          mode_ {request.width, request.height, request.refresh_millihz, request.hdr} {
       }
 
       const std::string client_uuid;
@@ -179,7 +180,7 @@ namespace platf::rds {
         }
         generation_ = request.generation;
         abandoned_at_.reset();
-        const display_mode_t requested {request.width, request.height, request.refresh_millihz};
+        const display_mode_t requested {request.width, request.height, request.refresh_millihz, request.hdr};
         if (mode_ != requested) {
           mode_ = requested;
           // Capture must stop using the old ring even when the Windows session
@@ -216,8 +217,14 @@ namespace platf::rds {
               binding = binding_;
             }
           }
-          if (binding && binding->query()) {
-            return {.ready = true, .output = "rds:" + client_uuid};
+          if (binding) {
+            if (const auto ring = binding->query()) {
+              return {
+                .ready = true,
+                .hdr = ring->format == 10u && ring->color_space == 1u,
+                .output = "rds:" + client_uuid,
+              };
+            }
           }
           if (clock_type::now() >= deadline) {
             return {.retryable = true, .error = "Windows did not start the remote session in time"};
@@ -523,7 +530,11 @@ namespace platf::rds {
         display.physical_height_mm = physical_millimeters(mode.height);
         display.refresh_rate_millihz = static_cast<std::uint32_t>(mode.refresh_millihz);
         display.requested_timeout_ms = vdd::kDefaultLeaseTimeoutMs;
-        display.flags = vdd::kCreateTemporaryDisplayFlagEphemeralIdentity;
+        display.flags = vdd::kCreateTemporaryDisplayFlagEphemeralIdentity |
+                        (mode.hdr ? vdd::kCreateTemporaryDisplayFlagHdr : 0u);
+        if (mode.hdr) {
+          display.hdr_max_luminance_nits = vdd::kDefaultHdrMaxLuminanceNits;
+        }
         constexpr auto name = "Windows Session"sv;
         std::copy(name.begin(), name.end(), display.display_name);
         binding->request.owner_capability = random_value<vdd::OwnerCapability>();
@@ -617,6 +628,15 @@ namespace platf::rds {
       return is_rds_output(output) ? find_client(output.substr("rds:"sv.size())) : nullptr;
     }
 
+    bool driver_supports_hdr() {
+      const auto driver = vdd::open_first_control_device();
+      if (!driver.ok()) {
+        return false;
+      }
+      const auto version = vdd::ControlClient {*driver.transport}.query_protocol_version();
+      return version.ok() && vdd::supports_temporary_display_hdr(version.value);
+    }
+
     bool remote_desktop_enabled() {
       DWORD denied {1};
       DWORD size {sizeof(denied)};
@@ -666,22 +686,27 @@ namespace platf::rds {
       return {.error = std::move(*reason)};
     }
 
-    auto connection = find_client(request.client_uuid);
-    if (!connection || !connection->adopt(request)) {
+    session_request_t effective = request;
+    if (effective.hdr && !driver_supports_hdr()) {
+      BOOST_LOG(warning) << "Windows Session HDR was requested, but the virtual display driver does not support HDR; using SDR"sv;
+      effective.hdr = false;
+    }
+    auto connection = find_client(effective.client_uuid);
+    if (!connection || !connection->adopt(effective)) {
       DWORD native_error {};
       auto pipe = wire::connect_provider(5000, native_error);
       if (!pipe) {
         BOOST_LOG(error) << "Cannot reach the Remote Desktop provider, error "sv << native_error;
         return {.retryable = true, .error = "Remote Desktop Services is not ready for Windows Session. Restart Windows if this continues"};
       }
-      connection = std::make_shared<connection_t>(std::move(pipe), request);
+      connection = std::make_shared<connection_t>(std::move(pipe), effective);
       {
         auto &state = manager();
         std::lock_guard lock {state.mutex};
-        state.connections.insert_or_assign(request.client_uuid, connection);
+        state.connections.insert_or_assign(effective.client_uuid, connection);
         publish_activity(true);
       }
-      if (!connection->start(request)) {
+      if (!connection->start(effective)) {
         connection->finish("the Remote Desktop provider closed the connection", false);
         return {.retryable = true, .error = "Remote Desktop Services closed the connection"};
       }

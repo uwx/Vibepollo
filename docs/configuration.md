@@ -1719,9 +1719,11 @@ client can return without signing in again. After that Windows keeps it locked,
 like any disconnected Remote Desktop session. Windows decides how many sessions
 may be active at once: client editions allow one, including the host's own.
 
-A Windows Session is SDR with a single display, keyboard and mouse. Touch and
-pen are sent as mouse input. Audio and gamepads belong to the whole host, so
-clients that stream at the same time share them.
+A Windows Session has a single display, keyboard and mouse. It uses HDR10 when
+the client requests HDR and the host supports it (Windows 11 24H2 or later with
+an HDR-capable encoder); otherwise it stays SDR. Touch and pen are sent as
+mouse input. Audio and gamepads belong to the whole host, so clients that
+stream at the same time share them.
 
 ### dd_configuration_option
 

@@ -5247,7 +5247,7 @@ namespace nvhttp {
         launch_session->continuous_audio = false;
 #ifdef _WIN32
         if (is_windows_session) {
-          launch_session->force_sdr = true;
+          const bool hdr_requested = rtsp_stream::effective_hdr_requested(*launch_session);
           const auto fps_millihz = launch_session->fps >= 1000 ? launch_session->fps : launch_session->fps * 1000;
           const auto activation = platf::rds::activate({
             .client_uuid = request_client_identity.uuid,
@@ -5259,6 +5259,7 @@ namespace nvhttp {
                                  static_cast<int>(launch_session->exact_requested_refresh_millihz) :
                                  fps_millihz,
             .generation = launch_session->role_generation,
+            .hdr = hdr_requested,
           });
           if (!activation.ready) {
             forget_remote_client(request_client_identity.uuid);
@@ -5267,6 +5268,11 @@ namespace nvhttp {
             tree.put("root.<xmlattr>.status_message", activation.error);
             return;
           }
+          if (hdr_requested && !activation.hdr) {
+            launch_session->force_sdr = true;
+          }
+          BOOST_LOG(info) << "Windows Session of client '" << request_client_identity.uuid
+                          << "' started with " << (activation.hdr ? "HDR10" : "SDR") << '.';
           launch_session->remote_capture_output = activation.output;
           remember_remote_owner(request_client_identity.uuid, launch_session->role, launch_session->role_generation);
         }

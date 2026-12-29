@@ -215,12 +215,15 @@ TEST(FramePushCapturePolicy, BindsTheReportedLiveTargetToExactModeAndAdapter) {
   EXPECT_FALSE(fp::policy::target_matches_capture_output(0, 1440, 7, 0, 0, 1440, 7, 0));
 }
 
-TEST(FramePushCapturePolicy, RejectsColorModesWithoutVerifiedSdrP709Metadata) {
+TEST(FramePushCapturePolicy, AcceptsOnlyVerifiedSdrP709OrHdr10Metadata) {
   EXPECT_TRUE(fp::policy::supports_capture_color_mode(87, 0, true, 0));
   EXPECT_FALSE(fp::policy::supports_capture_color_mode(87, 0, false, 0));
   EXPECT_FALSE(fp::policy::supports_capture_color_mode(87, 0, true, 12));
   EXPECT_FALSE(fp::policy::supports_capture_color_mode(10, 1, true, 1));
   EXPECT_FALSE(fp::policy::supports_capture_color_mode(87, 1, true, 0));
+  EXPECT_TRUE(fp::policy::supports_capture_color_mode(10, 1, true, 12));
+  EXPECT_FALSE(fp::policy::supports_capture_color_mode(10, 1, false, 12));
+  EXPECT_FALSE(fp::policy::supports_capture_color_mode(10, 0, true, 12));
 }
 
 TEST(FramePushCapturePolicy, CapabilityAloneDoesNotBypassAnUnstartedCaptureSession) {

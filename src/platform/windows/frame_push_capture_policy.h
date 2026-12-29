@@ -42,17 +42,23 @@ namespace platf::frame_push::policy {
            target_luid_low == capture_luid_low && target_luid_high == capture_luid_high;
   }
 
-  // The first host adapter can preserve SDR P709 pixels end to end. The driver
-  // protocol can describe FP16/scRGB, but the current Sunshine display path
-  // does not yet carry enough color metadata to map that mode safely.
+  // Frame-push capture preserves the pixels the driver publishes: SDR P709 in
+  // BGRA8, or HDR10 desktop content in linear scRGB FP16. A HDR transport is
+  // accepted only when the selected output is verified as HDR10 as well.
   constexpr bool supports_capture_color_mode(
     std::uint32_t format, std::uint32_t transport_color_space,
     bool output_color_space_known, std::uint32_t output_color_space
   ) noexcept {
     constexpr std::uint32_t kBgra8Unorm = 87;
+    constexpr std::uint32_t kFp16ScRgb = 10;
     constexpr std::uint32_t kSdrP709 = 0;
-    return format == kBgra8Unorm && transport_color_space == kSdrP709 &&
-           output_color_space_known && output_color_space == kSdrP709;
+    constexpr std::uint32_t kLinearScRgb = 1;
+    constexpr std::uint32_t kHdr10P2020 = 12;
+    const bool sdr = format == kBgra8Unorm && transport_color_space == kSdrP709 &&
+                     output_color_space_known && output_color_space == kSdrP709;
+    const bool hdr = format == kFp16ScRgb && transport_color_space == kLinearScRgb &&
+                     output_color_space_known && output_color_space == kHdr10P2020;
+    return sdr || hdr;
   }
 
   constexpr Selection select(bool request, bool build_enabled, bool sunshine_virtual_display, bool driver_capable, bool host_backend_ready) noexcept {

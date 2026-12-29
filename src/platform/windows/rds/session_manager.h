@@ -27,6 +27,7 @@ namespace platf::rds {
   struct activation_t {
     bool ready {};
     bool retryable {};
+    bool hdr {};
     std::string output;
     std::string error;
   };
@@ -39,6 +40,7 @@ namespace platf::rds {
     int height {};
     int refresh_millihz {};
     std::uint64_t generation {};
+    bool hdr {};
   };
 
   /**

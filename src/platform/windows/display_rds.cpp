@@ -46,6 +46,33 @@ namespace platf::dxgi {
       return -1;
     }
 
+    // The remote session driver publishes either SDR BGRA8/P709 or HDR10
+    // desktop content in linear scRGB FP16. Carry that state into the same
+    // HDR metadata path used by console displays so the encoder selects
+    // Rec. 2020/PQ and Moonlight receives matching mastering metadata.
+    const bool hdr = target->ring.format == 10u && target->ring.color_space == 1u;
+    captured_hdr_state = hdr;
+    captured_hdr_state_valid = true;
+    if (hdr) {
+      captured_color_desc.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+      captured_color_desc.BitsPerColor = 10;
+      captured_color_desc.RedPrimary[0] = 0.708f;
+      captured_color_desc.RedPrimary[1] = 0.292f;
+      captured_color_desc.GreenPrimary[0] = 0.170f;
+      captured_color_desc.GreenPrimary[1] = 0.797f;
+      captured_color_desc.BluePrimary[0] = 0.131f;
+      captured_color_desc.BluePrimary[1] = 0.046f;
+      captured_color_desc.WhitePoint[0] = 0.3127f;
+      captured_color_desc.WhitePoint[1] = 0.3290f;
+      captured_color_desc.MaxLuminance = 1000.0f;
+      captured_color_desc.MaxFullFrameLuminance = 600.0f;
+      captured_color_desc.MinLuminance = 0.005f;
+    } else {
+      captured_color_desc.ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+      captured_color_desc.BitsPerColor = 8;
+    }
+    BOOST_LOG(info) << "Windows Session display capture is " << (hdr ? "HDR10 (scRGB FP16)" : "SDR P709") << '.';
+
     output_name_ = display_name;
     binding_ = target->binding;
     ring_ = std::move(target->ring);
@@ -67,6 +94,7 @@ namespace platf::dxgi {
     const bool same = target && target->binding == binding_ &&
                       target->ring.display_generation == ring_.display_generation &&
                       target->ring.width == ring_.width && target->ring.height == ring_.height &&
+                      target->ring.format == ring_.format && target->ring.color_space == ring_.color_space &&
                       target->ring.adapter_luid_low_part == ring_.adapter_luid_low_part &&
                       target->ring.adapter_luid_high_part == ring_.adapter_luid_high_part;
     return same ? capture_e::timeout : capture_e::reinit;

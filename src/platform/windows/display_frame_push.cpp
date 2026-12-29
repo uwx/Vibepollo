@@ -57,7 +57,9 @@ namespace platf::dxgi {
     if (!frame_push::policy::supports_capture_color_mode(
           target.format, target.color_space, captured_hdr_state_valid,
           static_cast<std::uint32_t>(captured_color_desc.ColorSpace))) {
-      BOOST_LOG(debug) << "Frame-push initialization rejected: only verified SDR P709 capture is currently supported.";
+      BOOST_LOG(debug) << "Frame-push initialization rejected: unsupported capture color mode (transport format="
+                       << target.format << ", color_space=" << target.color_space
+                       << ", output color_space=" << static_cast<std::uint32_t>(captured_color_desc.ColorSpace) << ").";
       return -1;
     }
 
